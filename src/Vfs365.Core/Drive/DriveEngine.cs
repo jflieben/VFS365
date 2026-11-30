@@ -511,7 +511,8 @@ public sealed partial class DriveEngine(DriveNamespace ns, IDriveApi api, Conten
     /// what changed), else page by page as Graph returns them, so a huge folder starts showing after its first page. The single batch
     /// of a cached folder is sorted by name (and kept until the listing changes); pages of a loading one are in page order.
     /// </summary>
-    public async IAsyncEnumerable<IReadOnlyList<FsEntry>> ListStreamAsync(FsEntry directory, [EnumeratorCancellation] CancellationToken ct)
+    /// <param name="requester">The process listing, for <see cref="HoldListings"/>; 0 for none.</param>
+    public async IAsyncEnumerable<IReadOnlyList<FsEntry>> ListStreamAsync(FsEntry directory, [EnumeratorCancellation] CancellationToken ct, uint requester = 0)
     {
         FolderListed?.Invoke();
         if (directory.Folder is { Drive: null } folder)
@@ -526,6 +527,10 @@ public sealed partial class DriveEngine(DriveNamespace ns, IDriveApi api, Conten
 
         var drive = directory.Drive!;
         var driveId = await drive.GetDriveIdAsync(ct);
+        if (Held(directory, requester) && listings.GetValueOrDefault(Key(driveId, directory.DrivePath)) is not ({ IsLoading: true } or { IsLoaded: true }))
+        {
+            throw new FsException(FsError.AccessDenied, $"{directory.Path}: not read, the search reached its budget");
+        }
         var listing = OpenListing(driveId, directory.DrivePath);
         // Local state in this folder: shown instead of what the listing has under those names
         var local = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1076,6 +1081,7 @@ public sealed partial class DriveEngine(DriveNamespace ns, IDriveApi api, Conten
         using var deadline = new CancellationTokenSource();
         var pages = api.ListChildrenAsync(driveId, folderPath, deadline.Token).GetAsyncEnumerator(deadline.Token);
         Task<bool>? next = null;
+        var first = true;
         try
         {
             while (true)
@@ -1087,7 +1093,8 @@ public sealed partial class DriveEngine(DriveNamespace ns, IDriveApi api, Conten
                     yield break;
                 }
                 deadline.CancelAfter(Timeout.InfiniteTimeSpan);
-                Charge(driveId, folderPath);
+                Charge(driveId, folderPath, first);
+                first = false;
                 yield return pages.Current;
             }
         }

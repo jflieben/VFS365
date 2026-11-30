@@ -641,7 +641,7 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
                 earlier.Dispose();
                 handle.Reader = null;
             }
-            reader = handle.Reader ??= new DirectoryReader(engine.ListStreamAsync(handle.Entry, default).GetAsyncEnumerator(), handle.Entry, handle.Entry.Path != "\\");
+            reader = handle.Reader ??= new DirectoryReader(engine.ListStreamAsync(handle.Entry, default, handle.Opener).GetAsyncEnumerator(), handle.Entry, handle.Entry.Path != "\\");
         }
         if (reader.TryAnswer(marker, buffer, length, out bytesTransferred))
         {

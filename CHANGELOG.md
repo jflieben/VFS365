@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+## 0.9.2
+
+- `ExplorerSearch` `Allow`: limit a search past its budget instead of stopping and keep showing results. Skip further folders and notify the user. Explorer won't be able to read further folders for a few seconds (other process can).
+
 ## 0.9.1
 
-- `ExplorerSearch` `Allow`: a search in Explorer may use half of `ApiBudgetPerMinute` (300 resource units, about 150 folders, by default) for folder listings; a deeper one is stopped as with `Stop`, with a notification. Shallow searches work as before.
+- `ExplorerSearch` `Allow`: a search in Explorer may use half of `ApiBudgetPerMinute` (300 resource units, about 150 folders, by default) for folder listings; a deeper one is stopped with a notification. Shallow searches work as before.
 
 ## 0.9.0
 

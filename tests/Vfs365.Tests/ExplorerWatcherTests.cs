@@ -204,6 +204,15 @@ public sealed class ExplorerWatcherTests
     }
 
     [Fact]
+    public void The_limited_search_notification_fits_a_toast()
+    {
+        foreach (var culture in new[] { new System.Globalization.CultureInfo("en-US"), new System.Globalization.CultureInfo("nl-NL") })
+        {
+            Assert.InRange(UiText.Get(culture, "Search.Limited", 1500).Length, 1, 255);
+        }
+    }
+
+    [Fact]
     public void A_cleared_search_box_ends_the_wait()
     {
         var tracker = Tracker();

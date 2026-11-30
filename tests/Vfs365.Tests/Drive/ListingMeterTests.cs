@@ -59,6 +59,57 @@ public sealed class ListingMeterTests : IDisposable
         Assert.Equal(3 * DriveEngine.ListingPageUnits, meter.Units);
     }
 
+    static async Task<int> Stream(DriveEngine engine, FsEntry folder, uint requester)
+    {
+        var count = 0;
+        await foreach (var batch in engine.ListStreamAsync(folder, default, requester))
+        {
+            count += batch.Count;
+        }
+        return count;
+    }
+
+    [Fact]
+    public async Task A_hold_refuses_unread_folders_to_its_process_only_and_ends_when_disposed()
+    {
+        api.Add("Projects", folder: true);
+        api.Add("Projects/Read", folder: true);
+        api.Add("Projects/Read/a.txt");
+        api.Add("Projects/Unread", folder: true);
+        api.Add("Projects/Unread/b.txt");
+        api.Add("Projects/Third", folder: true);
+        api.Add("Other", folder: true);
+        var engine = Create();
+        using var meter = engine.MeasureListings(@"\Projects");
+        await List(engine, @"\Projects");
+        await List(engine, @"\Projects\Read");
+        Assert.Equal(2, meter.Folders);
+        var unread = (await engine.GetEntryAsync(@"\Projects\Unread", default))!;
+        var read = (await engine.GetEntryAsync(@"\Projects\Read", default))!;
+        var calls = api.ListCalls;
+
+        var hold = engine.HoldListings(@"\Projects", processId: 1234);
+
+        var refused = await Assert.ThrowsAsync<FsException>(() => Stream(engine, unread, 1234));
+        Assert.Equal(FsError.AccessDenied, refused.Error);
+        Assert.Equal(1, await Stream(engine, read, 1234)); // read already: what the search found stays
+        Assert.Equal(calls, api.ListCalls);
+        Assert.Equal(0, await Stream(engine, (await engine.GetEntryAsync(@"\Other", default))!, 1234)); // outside the folder searched
+        Assert.Equal(1, await Stream(engine, unread, 5678)); // another program
+        Assert.Single(await engine.ListAsync(unread, default)); // the engine's own (a delete's emptiness check)
+
+        // What the held process lists there, served or refused, counts as its crawl going on; others' listings don't
+        var listed = hold.LastListed;
+        await Task.Delay(50);
+        await Stream(engine, unread, 5678);
+        Assert.Equal(listed, hold.LastListed);
+        await Stream(engine, read, 1234);
+        Assert.True(hold.LastListed > listed);
+
+        hold.Dispose();
+        Assert.Equal(0, await Stream(engine, (await engine.GetEntryAsync(@"\Projects\Third", default))!, 1234));
+    }
+
     public void Dispose()
     {
         try

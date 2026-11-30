@@ -14,6 +14,7 @@ public sealed partial class DriveEngine
     public const int ListingPageUnits = 2;
 
     readonly ConcurrentDictionary<ListingMeter, byte> meters = new();
+    readonly ConcurrentDictionary<ListingHold, byte> holds = new();
 
     /// <summary>
     /// Counts from now what folder listings read from Microsoft 365 at or below <paramref name="volumePath"/> cost, loads ahead and
@@ -26,8 +27,48 @@ public sealed partial class DriveEngine
         return meter;
     }
 
-    /// <summary>A listing page arrived from Microsoft 365: counted for the meters above it.</summary>
-    void Charge(string driveId, string folderPath)
+    /// <summary>
+    /// From now on, listings at or below <paramref name="volumePath"/> asked for by process <paramref name="processId"/> that would be
+    /// read from Microsoft 365 fail with access denied; listings in memory (also stale or still loading) are served. Ends Explorer's own
+    /// search crawl at its budget while what it found stays on screen (policy ExplorerSearch Allow). Never empty listings instead: a copy
+    /// or move by that process would take a refused folder for an empty one. Deletes check folders without it. Dispose to end it;
+    /// <see cref="ListingHold.LastListed"/> tells when that process last listed there (the crawl has ended once it stays quiet).
+    /// </summary>
+    public ListingHold HoldListings(string volumePath, uint processId)
+    {
+        var hold = new ListingHold(volumePath.TrimEnd('\\'), processId, this);
+        holds[hold] = 0;
+        return hold;
+    }
+
+    /// <summary>
+    /// A listing of <paramref name="directory"/> that <paramref name="requester"/> may not have read from Microsoft 365 now. Counts as
+    /// that process listing there, served or refused.
+    /// </summary>
+    bool Held(FsEntry directory, uint requester)
+    {
+        if (requester == 0 || holds.IsEmpty)
+        {
+            return false;
+        }
+        var held = false;
+        foreach (var hold in holds.Keys)
+        {
+            if (hold.ProcessId == requester && Covers(hold.Below, directory.Path))
+            {
+                hold.Listed();
+                held = true;
+            }
+        }
+        return held;
+    }
+
+    static bool Covers(string below, string path) =>
+        below.Length == 0
+        || path.StartsWith(below, StringComparison.OrdinalIgnoreCase) && (path.Length == below.Length || path[below.Length] == '\\');
+
+    /// <summary>A listing page arrived from Microsoft 365 (<paramref name="first"/>: a folder's first): counted for the meters above it.</summary>
+    void Charge(string driveId, string folderPath, bool first)
     {
         if (meters.IsEmpty || ns.VolumePathOf(driveId, folderPath) is not { } path)
         {
@@ -35,30 +76,56 @@ public sealed partial class DriveEngine
         }
         foreach (var meter in meters.Keys)
         {
-            if (meter.Covers(path))
+            if (Covers(meter.Below, path))
             {
-                meter.Add(ListingPageUnits);
+                meter.Add(ListingPageUnits, first);
             }
         }
     }
 
     public sealed class ListingMeter : IDisposable
     {
-        readonly string below;
         readonly DriveEngine engine;
-        int units;
+        int units, folders;
 
-        internal ListingMeter(string below, DriveEngine engine) => (this.below, this.engine) = (below, engine);
+        internal ListingMeter(string below, DriveEngine engine) => (Below, this.engine) = (below, engine);
+
+        internal string Below { get; }
 
         /// <summary>Resource units counted so far.</summary>
         public int Units => Volatile.Read(ref units);
 
-        internal void Add(int cost) => Interlocked.Add(ref units, cost);
+        /// <summary>Folders read from Microsoft 365 so far.</summary>
+        public int Folders => Volatile.Read(ref folders);
 
-        internal bool Covers(string path) =>
-            below.Length == 0
-            || path.StartsWith(below, StringComparison.OrdinalIgnoreCase) && (path.Length == below.Length || path[below.Length] == '\\');
+        internal void Add(int cost, bool first)
+        {
+            Interlocked.Add(ref units, cost);
+            if (first)
+            {
+                Interlocked.Increment(ref folders);
+            }
+        }
 
         public void Dispose() => engine.meters.TryRemove(this, out _);
+    }
+
+    public sealed class ListingHold : IDisposable
+    {
+        readonly DriveEngine engine;
+        long lastListed = Environment.TickCount64;
+
+        internal ListingHold(string below, uint processId, DriveEngine engine) => (Below, ProcessId, this.engine) = (below, processId, engine);
+
+        internal string Below { get; }
+
+        internal uint ProcessId { get; }
+
+        /// <summary>When the held process last listed a folder there (<see cref="Environment.TickCount64"/>), or when the hold began.</summary>
+        public long LastListed => Interlocked.Read(ref lastListed);
+
+        internal void Listed() => Interlocked.Exchange(ref lastListed, Environment.TickCount64);
+
+        public void Dispose() => engine.holds.TryRemove(this, out _);
     }
 }

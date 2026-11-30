@@ -14,9 +14,11 @@ public enum ExplorerSearchMode { Browser, Stop, Allow }
 /// as you type), sends the tab back to the folder, which ends the crawl, and opens SharePoint search with the same words. Mode Stop only
 /// stops it and says how to search instead. Woken by the tabs' navigation events (which tab navigated tells it what to read), the
 /// opening and closing of tabs and the drive's folder listings, idle otherwise; all COM calls on its own thread, every wrapper released
-/// after use. Never throws: problems are logged once. Mode Allow lets Explorer search, but stops a search whose folder listings from
-/// Microsoft 365 cost more than its budget (<see cref="DriveEngine.MeasureListings"/>); searches of the same folder within
-/// <see cref="RestFor"/> share it, so searching again doesn't go deeper each time.
+/// after use. Never throws: problems are logged once. Mode Allow lets Explorer search; once a search's folder listings from Microsoft 365
+/// cost more than its budget (<see cref="DriveEngine.MeasureListings"/>), folders it hasn't read are refused to the tab's process
+/// (<see cref="DriveEngine.HoldListings"/>) until that process lists nothing there for <see cref="HoldQuiet"/> ms (the crawl ended) or
+/// the tab leaves the search, so the crawl ends and what it found stays on screen. A crawl that starts again (F5, more words) is held
+/// again once it reads at a crawl's pace (<see cref="CrawlUnits"/> a second); someone opening a few folders meanwhile isn't. Searches of the same folder within <see cref="RestFor"/> share the budget, so searching again doesn't go deeper.
 /// </summary>
 internal sealed partial class ExplorerSearchWatcher : IDisposable
 {
@@ -31,8 +33,17 @@ internal sealed partial class ExplorerSearchWatcher : IDisposable
     readonly Action<string> log;
     readonly SearchTracker tracker;
     readonly int budget;
-    /// <summary>Mode Allow: the search each tab shows on the drive, its meter and whether it was stopped (the watcher thread only).</summary>
-    readonly Dictionary<long, (string Volume, DriveEngine.ListingMeter Meter, bool Stopped)> crawls = [];
+    /// <summary>
+    /// Mode Allow: the search each tab shows on the drive, its meter, past the budget its hold, and after a hold ended the units counted
+    /// at the last pace check and when (the watcher thread only).
+    /// </summary>
+    readonly Dictionary<long, (string Volume, DriveEngine.ListingMeter Meter, DriveEngine.ListingHold? Hold, int Base, long BaseAt)> crawls = [];
+
+    /// <summary>A hold ends when its process listed nothing below the folder searched for this long: the crawl is over.</summary>
+    public const int HoldQuiet = 5000;
+
+    /// <summary>After a hold, reading more than this many units within a second below the folder is a crawl again (Explorer's runs at 12 or more).</summary>
+    public const int CrawlUnits = 3 * DriveEngine.ListingPageUnits;
     /// <summary>Mode Allow: the meters of folders searched, by volume path, and when a search last used each.</summary>
     readonly Dictionary<string, (DriveEngine.ListingMeter Meter, long Used)> spent = new(StringComparer.OrdinalIgnoreCase);
     readonly AutoResetEvent wake = new(false);
@@ -140,13 +151,13 @@ internal sealed partial class ExplorerSearchWatcher : IDisposable
         while (!stop.IsCancellationRequested)
         {
             var now = Environment.TickCount64;
-            var awake = tracker.Pending || now - Volatile.Read(ref lastActivity) < AwakeFor;
+            var awake = tracker.Pending || Holding || now - Volatile.Read(ref lastActivity) < AwakeFor;
             wake.WaitOne(awake ? PollGap : Timeout.Infinite);
             now = Environment.TickCount64;
             var refresh = Interlocked.Exchange(ref refreshSignalled, 0) == 1;
             // The drive lists folders: look at every tab now and then, in case an event was missed
             var sweep = now - lastSweep >= ListingPollGap && now - Volatile.Read(ref lastListing) < AwakeFor;
-            if (stop.IsCancellationRequested || now < restUntil || !refresh && !sweep && navigated.IsEmpty && !tracker.Pending)
+            if (stop.IsCancellationRequested || now < restUntil || !refresh && !sweep && navigated.IsEmpty && !tracker.Pending && !Holding)
             {
                 continue;
             }
@@ -176,6 +187,7 @@ internal sealed partial class ExplorerSearchWatcher : IDisposable
                 // Only the tabs that navigated, the new ones and those with a search settling; all of them on a sweep or at the start
                 var look = new HashSet<long>(added.Select(t => t.Identity));
                 look.UnionWith(tracker.PendingTabs);
+                look.UnionWith(crawls.Where(c => c.Value.Hold is not null).Select(c => c.Key)); // to end their holds once quiet
                 foreach (var id in navigated.Keys.ToList())
                 {
                     navigated.TryRemove(id, out _);
@@ -263,7 +275,7 @@ internal sealed partial class ExplorerSearchWatcher : IDisposable
                         continue;
                     }
                     var connection = Guarded(() => ExplorerWindows.Connect<DWebBrowserEvents2>(item, new WakeSink(id, WokenByExplorer)));
-                    var tab = new Tab(item, id, connection);
+                    var tab = new Tab(item, id, info.ProcessId, connection);
                     tabs[id] = tab;
                     added.Add(tab);
                     kept = true;
@@ -338,7 +350,7 @@ internal sealed partial class ExplorerSearchWatcher : IDisposable
     void Drop(Tab tab, long now)
     {
         tabs.Remove(tab.Identity);
-        crawls.Remove(tab.Identity);
+        EndCrawl(tab.Identity);
         tracker.Gone(tab.Identity, now);
         tab.Dispose();
     }
@@ -401,13 +413,13 @@ internal sealed partial class ExplorerSearchWatcher : IDisposable
         }
     }
 
-    /// <summary>Mode Allow: the tab's search counts what its listings cost; past the budget it is stopped, as in mode Stop.</summary>
+    /// <summary>Mode Allow: the tab's search counts what its listings cost; past the budget the folders it hasn't read are refused.</summary>
     void Measure(Tab tab, long now)
     {
         var showing = tracker.Showing(tab.Identity);
         if (crawls.TryGetValue(tab.Identity, out var crawl) && !string.Equals(crawl.Volume, showing?.Volume, StringComparison.OrdinalIgnoreCase))
         {
-            crawls.Remove(tab.Identity); // the search ended or moved: its meter stays in spent
+            EndCrawl(tab.Identity); // the search ended or moved: its meter stays in spent
             crawl = default;
         }
         foreach (var old in spent.Where(s => now - s.Value.Used >= RestFor && !crawls.Values.Any(c => ReferenceEquals(c.Meter, s.Value.Meter))).ToList())
@@ -422,23 +434,54 @@ internal sealed partial class ExplorerSearchWatcher : IDisposable
         if (crawl.Meter is null)
         {
             var meter = spent.TryGetValue(search.Volume, out var earlier) ? earlier.Meter : engine.MeasureListings(search.Volume);
-            crawls[tab.Identity] = crawl = (search.Volume, meter, false);
+            crawls[tab.Identity] = crawl = (search.Volume, meter, null, 0, 0);
         }
         spent[search.Volume] = (crawl.Meter, now);
+        if (crawl.Hold is { } hold)
+        {
+            if (Environment.TickCount64 - hold.LastListed >= HoldQuiet)
+            {
+                hold.Dispose();
+                crawls[tab.Identity] = crawl with { Hold = null, Base = crawl.Meter.Units, BaseAt = now };
+                log($"Explorer search: the search in {search.Volume} stopped listing; its folders open in Explorer again");
+            }
+            return;
+        }
+        // Past the budget: held at once; after a hold, again only when it reads at a crawl's pace (F5, more words)
+        var first = crawl.BaseAt == 0;
         if (crawl.Meter.Units <= budget)
         {
             return;
         }
-        StopTab(tab.Browser, search.Location, first: true);
-        if (!crawl.Stopped)
+        if (!first)
         {
-            crawls[tab.Identity] = crawl with { Stopped = true };
-            log($"Explorer search: stopped a search in {search.Volume}: its folder listings cost {crawl.Meter.Units} resource units, more than the {budget} a search may use");
-            if (now - lastTooDeep >= TooDeepGap)
+            if (now - crawl.BaseAt < 1000)
             {
-                lastTooDeep = now;
-                notify(UiText.Get("Search.Title"), UiText.Get("Search.TooDeep"));
+                return;
             }
+            if (crawl.Meter.Units - crawl.Base <= CrawlUnits * (now - crawl.BaseAt) / 1000) // slower than a crawl since the last check
+            {
+                crawls[tab.Identity] = crawl with { Base = crawl.Meter.Units, BaseAt = now };
+                return;
+            }
+        }
+        crawls[tab.Identity] = crawl with { Hold = engine.HoldListings(search.Volume, tab.ProcessId) };
+        log($"Explorer search: limited a search in {search.Volume} to the {crawl.Meter.Folders} folder(s) read: its folder listings cost {crawl.Meter.Units} resource units, more than the {budget} a search may use; folders not read are refused to Explorer (process {tab.ProcessId}) until it lists nothing there for {HoldQuiet / 1000} s");
+        if (first && now - lastTooDeep >= TooDeepGap)
+        {
+            lastTooDeep = now;
+            notify(UiText.Get("Search.Title"), UiText.Get("Search.Limited", crawl.Meter.Folders));
+        }
+    }
+
+    bool Holding => crawls.Values.Any(c => c.Hold is not null);
+
+    /// <summary>Mode Allow: the tab's search ended; folders are listed for its process again.</summary>
+    void EndCrawl(long tab)
+    {
+        if (crawls.Remove(tab, out var crawl))
+        {
+            crawl.Hold?.Dispose();
         }
     }
 
@@ -528,6 +571,10 @@ internal sealed partial class ExplorerSearchWatcher : IDisposable
         stop.Cancel();
         wake.Set();
         thread.Join(TimeSpan.FromSeconds(2)); // a hung Explorer call keeps the background thread, not the stop
+        foreach (var crawl in crawls.Values.ToList())
+        {
+            crawl.Hold?.Dispose();
+        }
         foreach (var meter in spent.Values.Select(s => s.Meter).Concat(crawls.Values.Select(c => c.Meter)).ToList())
         {
             meter.Dispose();
@@ -544,11 +591,14 @@ internal sealed partial class ExplorerSearchWatcher : IDisposable
     private static partial uint GetCurrentThreadId();
 
     /// <summary>A connected tab: its IWebBrowser2 wrapper and the connection of its events. Dispose ends both.</summary>
-    sealed class Tab(object browser, long identity, IDisposable connection) : IDisposable
+    sealed class Tab(object browser, long identity, uint processId, IDisposable connection) : IDisposable
     {
         public object Browser { get; } = browser;
 
         public long Identity { get; } = identity;
+
+        /// <summary>The explorer.exe that shows the tab, which also crawls its searches (spike 15).</summary>
+        public uint ProcessId { get; } = processId;
 
         public void Dispose()
         {
