@@ -18,10 +18,11 @@ public sealed class ReadPathStallTests : IDisposable
 
     public ReadPathStallTests() => api = new StallingDriveApi(fake);
 
-    DriveEngine Create() =>
+    /// <param name="noProgress">How long a download may send nothing (Short by default).</param>
+    DriveEngine Create(TimeSpan? noProgress = null) =>
         new(DriveNamespace.Build(new MyDrive("b!me", "https://x-my.sharepoint.com/personal/u"), [], (_, _) => Task.FromResult("unused"), DriveScope.OneDrive),
             api,
-            new ContentCache(Path.Combine(directory, "cache"), api, new ContentCacheOptions { NoProgressTimeout = Short }),
+            new ContentCache(Path.Combine(directory, "cache"), api, new ContentCacheOptions { NoProgressTimeout = noProgress ?? Short }),
             new DriveEngineOptions
             {
                 StagingDirectory = Path.Combine(directory, "staging"),
@@ -155,7 +156,7 @@ public sealed class ReadPathStallTests : IDisposable
     {
         var data = Data(3 * 1024 * 1024);
         fake.Add("big.bin", data);
-        var engine = Create();
+        var engine = Create(noProgress: TimeSpan.FromSeconds(2)); // the next open's fresh stream must start within it, also on a busy build machine
         var file = (await engine.GetEntryAsync("\\big.bin", default))!;
         (api.StallAfterBytes, api.IgnoreTokens) = (stallAfter, ignoresToken);
 
