@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Front end: WinFsp volume in network mode. Translates file system calls into engine calls. Needs WinFsp 2026 (2.2) installed to run. -->
+  <!-- Front end: WinFsp volume in network mode. Translates file system calls into engine calls. Needs WinFsp 2.x installed to run (releases bundle 2026, 2.2). -->
 
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>

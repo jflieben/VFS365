@@ -152,16 +152,26 @@ public sealed class HealthTests : IDisposable
     [Fact]
     public void The_machine_needs_winfsp_and_both_providers()
     {
-        Assert.Empty(new MachineHealth("2.1.25156", ["WinFsp.Np", "VFS365.Np", "LanmanWorkstation"], false).Problems());
+        Assert.Empty(new MachineHealth("2.2.26323.b0508fa", ["WinFsp.Np", "VFS365.Np", "LanmanWorkstation"], false).Problems());
         var problems = new MachineHealth(null, ["LanmanWorkstation"], true).Problems();
         Assert.Equal(3, problems.Count);
         Assert.Contains(problems, p => p.Contains("machine-setup", StringComparison.Ordinal));
     }
 
     [Fact]
+    public void A_winfsp_older_than_the_one_winfsp_net_needs_is_a_problem()
+    {
+        Assert.Equal("WinFsp 2.1.25156 is older than the 2.2 this VFS365 needs, so the drive can't start: update it (the VFS365 setup does)",
+            Assert.Single(new MachineHealth("2.1.25156.ddca7bd", ["WinFsp.Np", "VFS365.Np"], false).Problems()));
+        Assert.Empty(new MachineHealth("2.3.27001.0", ["WinFsp.Np", "VFS365.Np"], false).Problems());
+        Assert.Single(new MachineHealth("3.0.28000.0", ["WinFsp.Np", "VFS365.Np"], false).Problems());
+        Assert.Empty(new MachineHealth("unknown version", ["WinFsp.Np", "VFS365.Np"], false).Problems());
+    }
+
+    [Fact]
     public void The_report_sums_up_in_one_line_and_as_json()
     {
-        var machine = new MachineHealth("2.1.25156", ["WinFsp.Np", "VFS365.Np"], true);
+        var machine = new MachineHealth("2.2.26323", ["WinFsp.Np", "VFS365.Np"], true);
         var empty = Health.Build(machine, [], T0);
         Assert.True(empty.Healthy);
         Assert.Equal("VFS365 healthy: no user signed in", empty.Summary);

@@ -1,7 +1,7 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <!--
     Installs VFS365 for all users in Program Files\VFS365 and starts vfs365-agent.exe at every user's logon (HKLM Run).
-    Needs WinFsp (the setup bundle installs it first). Settings come from policy (policy\VFS365.admx).
+    Needs WinFsp 2026 (2.2) or later (the setup bundle installs it first). Settings come from policy (policy\VFS365.admx).
     Also installs the network provider vfs365np.dll (System32 and SysWOW64) so typed \\VFS365 paths work in Explorer, and the shell
     extension vfs365shell.dll (overlay icons; with the signed package vfs365shell.msix, the Windows 11 context menu).
     Removal runs vfs365.exe machine-stop as SYSTEM before files go: agents stop cleanly (Explorer entry removed, pending changes
@@ -24,10 +24,20 @@
     <Property Id="ARPCOMMENTS" Value="Free software under the GNU GPLv3. Uses WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos, https://github.com/winfsp/winfsp" />
     <Property Id="ARPNOMODIFY" Value="1" />
 
-    <Property Id="WINFSPDIR">
-      <RegistrySearch Root="HKLM" Key="SOFTWARE\WinFsp" Name="InstallDir" Type="raw" Bitness="always32" />
+    <!-- WinFsp's DLL for this package's architecture, 2.2 (2026) or later: the winfsp.net VFS365 is built with refuses older ones.
+         MinVersion just below 2.2, so the search holds whether Windows Installer compares it inclusively or not. -->
+    <Property Id="WINFSPDLL">
+      <RegistrySearch Root="HKLM" Key="SOFTWARE\WinFsp" Name="InstallDir" Type="directory" Bitness="always32">
+        <DirectorySearch Id="WinFspBin" Path="bin" Depth="0">
+<?if $(sys.BUILDARCH) = arm64 ?>
+          <FileSearch Name="winfsp-a64.dll" MinVersion="2.1.65535.65535" />
+<?else?>
+          <FileSearch Name="winfsp-x64.dll" MinVersion="2.1.65535.65535" />
+<?endif?>
+        </DirectorySearch>
+      </RegistrySearch>
     </Property>
-    <Launch Condition="Installed OR WINFSPDIR" Message="VFS365 needs WinFsp. Use the VFS365 setup, which installs it, or install WinFsp first (https://winfsp.dev)." />
+    <Launch Condition="Installed OR WINFSPDLL" Message="VFS365 needs WinFsp 2026 (2.2) or later. Use the VFS365 setup, which installs it, or install it first (https://winfsp.dev)." />
 
 <?if $(sys.BUILDARCH) = x64 ?>
     <!-- Windows runs x64 packages on ARM64, but the network provider would then be the wrong kind for System32 -->

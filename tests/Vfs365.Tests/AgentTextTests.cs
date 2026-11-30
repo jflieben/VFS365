@@ -233,6 +233,8 @@ public sealed class AgentTextTests
         Assert.Equal("uw station draait al, in een andere sessie of een ander programma", StartText.Plain(mounted, Dutch));
         Assert.Equal("Windows could not start the drive; WinFsp may be missing",
             StartText.Plain(new IOException("WinFsp could not mount a free drive letter (NTSTATUS 0xC0000034)."), English));
+        Assert.Equal("WinFsp 2.1.25156 op dit apparaat is te oud: VFS365 heeft WinFsp 2.2 of nieuwer nodig, dat de VFS365-setup installeert",
+            StartText.Plain(new Vfs365.Drive.WinFsp.WinFspTooOldException(new Version(2, 1, 25156)), Dutch));
         Assert.Equal("VFS365 can't read or write its files in your profile", StartText.Plain(new UnauthorizedAccessException(@"Access to C:\Users\ann\AppData\Local\VFS365\cache.key is denied."), English));
         Assert.StartsWith("een fout die VFS365 niet herkent", StartText.Plain(new InvalidOperationException("Sequence contains no elements"), Dutch));
     }

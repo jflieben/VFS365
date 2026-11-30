@@ -13,21 +13,21 @@
       "vfs365.drive.winfsp": {
         "type": "Project",
         "dependencies": {
-          "Vfs365.Core": "[0.8.3, )",
-          "winfsp.net": "[2.1.25156, )"
+          "Vfs365.Core": "[1.0.0, )",
+          "winfsp.net": "[2.2.26323, )"
         }
       },
       "vfs365.graph": {
         "type": "Project",
         "dependencies": {
-          "Vfs365.Core": "[0.8.3, )"
+          "Vfs365.Core": "[1.0.0, )"
         }
       },
       "winfsp.net": {
         "type": "CentralTransitive",
-        "requested": "[2.1.25156, )",
-        "resolved": "2.1.25156",
-        "contentHash": "i944/pi3wGPYabJ+42J2+txFchgJAHEoH6c9LgTkekCU/fKxUvdDEpxoGFE513X87pcSOPsEnU4BUOdsTHUttA==",
+        "requested": "[2.2.26323, )",
+        "resolved": "2.2.26323",
+        "contentHash": "Ese7CjqHMJegvT+j/YwFP7OTBNB3ciWhJ/d+Y9CIEjpaM0TwW6pwxzTA22d/X7RLR9drUvEnEc7z80oAff6f2A==",
         "dependencies": {
           "System.IO.FileSystem.AccessControl": "5.0.0"
         }

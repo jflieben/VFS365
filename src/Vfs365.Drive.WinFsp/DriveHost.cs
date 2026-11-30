@@ -122,6 +122,10 @@ public sealed class DriveHost : IDisposable
     public static DriveHost Mount(DriveEngine engine, string? mountPoint, bool keepDriveLetter, string uncPrefix, string label,
         Action<string>? log, Action<string>? trace = null, bool winFspGuard = false)
     {
+        if (WinFspInstall.Installed() is { } installed && !WinFspInstall.Supported(installed))
+        {
+            throw new WinFspTooOldException(installed);
+        }
         var fileSystem = new Vfs365FileSystem(engine, label, log, trace, winFspGuard);
         var host = new FileSystemHost(fileSystem) { Prefix = uncPrefix };
         if (!WinFspNative.SetIrpTimeout(host, IrpTimeout))

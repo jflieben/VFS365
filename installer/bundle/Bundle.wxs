@@ -14,7 +14,12 @@
     <bal:Condition Condition="NOT NativeMachine OR NativeMachine &lt;&gt; 43620" Message="This is the x64 setup of VFS365. On ARM64 devices, use VFS365-$(Version)-arm64-setup.exe." />
 <?endif?>
     <Chain>
-      <MsiPackage SourceFile="$(WinFspMsi)" Permanent="yes" Visible="yes" />
+      <!-- Restart Manager off: in a quiet install it otherwise closes every program that loaded WinFsp's DLL through its network
+           provider (Explorer, OneDrive, the agents), and Explorer could hang. Files in use are replaced at the next restart (3010);
+           the agents move to the new driver when the VFS365 package restarts them. -->
+      <MsiPackage SourceFile="$(WinFspMsi)" Permanent="yes" Visible="yes">
+        <MsiProperty Name="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+      </MsiPackage>
       <MsiPackage SourceFile="$(VfsMsi)" />
     </Chain>
   </Bundle>

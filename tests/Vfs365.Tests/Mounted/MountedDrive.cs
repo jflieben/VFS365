@@ -1,4 +1,3 @@
-using Microsoft.Win32;
 using Vfs365.Core.Discovery;
 using Vfs365.Core.Drive;
 using Vfs365.Drive.WinFsp;
@@ -65,15 +64,13 @@ sealed class MountedDrive : IDisposable
         {
             return "needs Windows";
         }
-        var installDir = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\WinFsp", "InstallDir", null) as string
-            ?? Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\WinFsp", "InstallDir", null) as string;
-        var dll = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture switch
+        if (WinFspInstall.Dll() is null)
         {
-            System.Runtime.InteropServices.Architecture.Arm64 => "winfsp-a64.dll",
-            System.Runtime.InteropServices.Architecture.X86 => "winfsp-x86.dll",
-            _ => "winfsp-x64.dll",
-        };
-        return installDir is not null && File.Exists(Path.Combine(installDir, "bin", dll)) ? null : "needs WinFsp installed";
+            return "needs WinFsp installed";
+        }
+        return WinFspInstall.Installed() is { } installed && !WinFspInstall.Supported(installed)
+            ? $"needs WinFsp {WinFspInstall.Needed} or later (this machine has {installed})"
+            : null;
     }
 
     MountedDrive(bool winFspGuard, Action<FakeDriveApi>? seed, Func<DriveEngineOptions, DriveEngineOptions>? configure, bool trace, DriveNamespace? ns)

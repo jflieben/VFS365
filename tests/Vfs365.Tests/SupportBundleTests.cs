@@ -98,7 +98,7 @@ public sealed class SupportBundleTests : IDisposable
     })))
     {
         Clock = () => T0,
-        HealthCheck = () => Health.Build(new MachineHealth("2.1.25156", ["WinFsp.Np", "VFS365.Np"], false), [], T0),
+        HealthCheck = () => Health.Build(new MachineHealth("2.2.26323", ["WinFsp.Np", "VFS365.Np"], false), [], T0),
     };
 
     static Dictionary<string, string> Read(string zip)

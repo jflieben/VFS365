@@ -122,6 +122,7 @@ public static class StartText
     public static string Plain(Exception e, CultureInfo? culture = null) => e switch
     {
         Vfs365.Drive.WinFsp.MountConflictException => UiText.Get(culture, "Start.Mounted"),
+        Vfs365.Drive.WinFsp.WinFspTooOldException old => UiText.Get(culture, "Start.WinFspOld", old.Installed, Vfs365.Drive.WinFsp.WinFspInstall.Needed),
         DllNotFoundException or BadImageFormatException => UiText.Get(culture, "Start.WinFsp"),
         IOException when e.Message.StartsWith("WinFsp", StringComparison.Ordinal) => UiText.Get(culture, "Start.WinFsp"),
         IOException or UnauthorizedAccessException => UiText.Get(culture, "Start.Files"),

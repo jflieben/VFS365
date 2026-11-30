@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text.Json;
-using Microsoft.Win32;
+using Vfs365.Drive.WinFsp;
 
 namespace Vfs365.Agent;
 
@@ -18,6 +18,10 @@ public sealed record MachineHealth(string? WinFspVersion, IReadOnlyList<string> 
         {
             problems.Add("WinFsp is not installed, so the drive can't start: install it (the VFS365 setup does)");
         }
+        else if (WinFspInstall.Parse(WinFspVersion) is { } version && !WinFspInstall.Supported(version))
+        {
+            problems.Add($"WinFsp {version} is older than the {WinFspInstall.Needed} this VFS365 needs, so the drive can't start: update it (the VFS365 setup does)");
+        }
         if (!ProviderOrder.Contains(NetworkProviderOrder.WinFsp, StringComparer.OrdinalIgnoreCase))
         {
             problems.Add($"{NetworkProviderOrder.WinFsp} is missing from the network provider order, so drive letters show as disconnected: put it back in " +
@@ -30,26 +34,8 @@ public sealed record MachineHealth(string? WinFspVersion, IReadOnlyList<string> 
         return problems;
     }
 
-    /// <summary>The version of WinFsp's DLL for this machine's architecture, from its install folder; null when it isn't installed.</summary>
-    static string? WinFsp()
-    {
-        try
-        {
-            using var hive = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry32);
-            using var key = hive.OpenSubKey(@"SOFTWARE\WinFsp");
-            if (key?.GetValue("InstallDir") is not string folder)
-            {
-                return null;
-            }
-            var arch = RuntimeInformation.OSArchitecture switch { Architecture.Arm64 => "a64", Architecture.X86 => "x86", _ => "x64" };
-            var dll = Path.Combine(folder, "bin", $"winfsp-{arch}.dll");
-            return File.Exists(dll) ? FileVersionInfo.GetVersionInfo(dll).FileVersion ?? "unknown version" : null;
-        }
-        catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException or IOException)
-        {
-            return null;
-        }
-    }
+    /// <summary>The version of WinFsp's DLL the drive loads, from its install folder; null when it isn't installed.</summary>
+    static string? WinFsp() => WinFspInstall.Dll() is { } dll ? FileVersionInfo.GetVersionInfo(dll).FileVersion ?? "unknown version" : null;
 }
 
 /// <summary>One user's agent: its status file (null when there is none) and whether an agent process runs in the session.</summary>

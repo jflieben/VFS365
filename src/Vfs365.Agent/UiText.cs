@@ -41,6 +41,8 @@ public static class UiText
         // Why a start waits, where only the exception text was known (StartText)
         ["Start.Mounted"] = ("your drive is already running, in another session or program", "uw station draait al, in een andere sessie of een ander programma"),
         ["Start.WinFsp"] = ("Windows could not start the drive; WinFsp may be missing", "Windows kon het station niet starten; mogelijk ontbreekt WinFsp"),
+        ["Start.WinFspOld"] = ("WinFsp {0} on this device is too old: VFS365 needs WinFsp {1} or later, which the VFS365 setup installs",
+            "WinFsp {0} op dit apparaat is te oud: VFS365 heeft WinFsp {1} of nieuwer nodig, dat de VFS365-setup installeert"),
         ["Start.Files"] = ("VFS365 can't read or write its files in your profile", "VFS365 kan zijn bestanden in uw profiel niet lezen of schrijven"),
 
         // Notifications
@@ -225,10 +227,10 @@ public static class UiText
         ["Search.HandedOff.Title"] = ("Search results in your browser", "Zoekresultaten in uw browser"),
         ["Search.HandedOff"] = ("VFS365 searched Microsoft 365 for \"{0}\": the results are in your browser.",
             "VFS365 heeft in Microsoft 365 gezocht naar \"{0}\": de resultaten staan in uw browser."),
-        ["Search.Limited"] = ("This search was limited to the first {0} folders read from Microsoft 365; the results found stay. To search further, search a folder further down, or right-click a folder and choose VFS365 > Search in Microsoft 365.",
-            "Deze zoekopdracht is beperkt tot de eerste {0} mappen uit Microsoft 365; de gevonden resultaten blijven staan. Zoek verder in een dieper gelegen map, of klik met de rechtermuisknop op een map en kies VFS365 > Zoeken in Microsoft 365."),
-        ["Search.Stopped"] = ("Searching the drive in Explorer reads every folder from Microsoft 365, so VFS365 stopped it. Right-click a folder and choose VFS365 > Search in Microsoft 365.",
-            "Zoeken op het station in Verkenner leest elke map uit Microsoft 365, daarom heeft VFS365 het gestopt. Klik met de rechtermuisknop op een map en kies VFS365 > Zoeken in Microsoft 365."),
+        ["Search.Limited"] = ("Search limited to the first {0} folders. search a folder further down, or right-click a folder and choose VFS365 > Search in Microsoft 365.",
+            "Zoekopdracht beperkt tot de eerste {0} mappen; Klik met de rechtermuisknop op een map en kies VFS365 > Zoeken in Microsoft 365."),
+        ["Search.Stopped"] = ("Searching the drive stopped. Right-click a folder and choose VFS365 > Search in Microsoft 365.",
+            "Zoeken gestopt. Klik met de rechtermuisknop op een map en kies VFS365 > Zoeken in Microsoft 365."),
         ["Search.NoPage"] = ("{0} can't be searched in Microsoft 365.", "{0} kan niet worden doorzocht in Microsoft 365."),
 
         // Plain causes (PlainCause)

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.0.0
+
+- WinFsp 2025 replaced with WinFsp 2026. Fixes two vulnerabilities in WinFsp's driver (CVE-2026-3006, CVE-2026-7162) and several more, and deadlocks with renames and with cached writes under memory pressure.
+- Fixed: PowerShell scripts and .NET programs that go through deep folder trees (`Get-ChildItem -Recurse`, `AllDirectories`) no longer fail halfway with "The network path was not found".
+- Admins: VFS365 now needs WinFsp 2.2 or later. The setup takes care of it.
+
 ## 0.9.2
 
 - `ExplorerSearch` `Allow`: limit a search past its budget instead of stopping and keep showing results. Skip further folders and notify the user. Explorer won't be able to read further folders for a few seconds (other process can).

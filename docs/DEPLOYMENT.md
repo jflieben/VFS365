@@ -15,7 +15,7 @@ Releases are on the repository's GitHub Releases page; a new one is a pre-releas
 
 All programs are self-contained: no .NET is needed on the devices.
 
-Releases from 0.4.2 on are Authenticode signed with JSolve B.V.'s certificate through Azure Artifact Signing: the setups, the MSIs in them, and VFS365's programs, DLLs and `vfs365np.dll` inside them. Check a file with `Get-AuthenticodeSignature <file>` (status `Valid`, signer JSolve B.V.). One file inside is unsigned: `winfsp-msil.dll`, WinFsp's .NET layer as its NuGet package ships it (WinFsp's files ship unmodified); with WDAC or App Control, allow it by hash. The WinFsp MSI carries its author's own signature.
+Releases from 0.4.2 on are Authenticode signed with JSolve B.V.'s certificate through Azure Artifact Signing: the setups, the MSIs in them, and VFS365's programs, DLLs and `vfs365np.dll` inside them. Check a file with `Get-AuthenticodeSignature <file>` (status `Valid`, signer JSolve B.V.). One file inside is unsigned: `winfsp-msil.dll`, WinFsp's .NET layer as its NuGet package ships it (WinFsp's files ship unmodified); with WDAC or App Control, allow it by hash. Its hash changes when the bundled WinFsp does: from 1.0.0 (WinFsp 2.2.26323) its SHA-256 is `4FCAAA806E8885B59E66FBC0533E5725E424B3CBE80F2C28960E04E1B834B82D`; a rule for the earlier file doesn't cover it. The WinFsp MSI carries its author's own signature.
 
 Every release file also has a build provenance attestation, which shows it was built by this repository's release workflow from `main`:
 
@@ -34,7 +34,7 @@ The WinFsp MSI inside the setup is upstream's, unmodified; `build.ps1` pins its 
 
 - **Setup:** Intune Win32 app or any deployment tool, device context. Install `VFS365-<version>-<arch>-setup.exe /quiet /norestart`, uninstall `VFS365-<version>-<arch>-setup.exe /uninstall /quiet /norestart`. Detection: the VFS365 product in Apps (or the file `C:\Program Files\VFS365\vfs365-agent.exe`).
 - The x64 setup refuses ARM64 devices: use the arm64 one there.
-- **MSI** (Group Policy software installation, or WinFsp deployed separately): `./build.ps1 release` builds `VFS365-<version>-<arch>.msi`, unsigned (see the README). Deploy WinFsp first; then `msiexec /i VFS365-<version>-<arch>.msi /qn /norestart`, uninstall with `msiexec /x ... /qn /norestart`. The MSI refuses to install without WinFsp.
+- **MSI** (Group Policy software installation, or WinFsp deployed separately): `./build.ps1 release` builds `VFS365-<version>-<arch>.msi`, unsigned (see the README). Deploy WinFsp first, WinFsp 2026 (2.2) or later from 1.0.0 on (the version in the setup is in the release's `build.ps1`); then `msiexec /i VFS365-<version>-<arch>.msi /qn /norestart`, uninstall with `msiexec /x ... /qn /norestart`. The MSI refuses to install without that WinFsp, and an update refused this way leaves the installed version as it was.
 
 Keep `/norestart` in quiet commands: without it the setup or msiexec restarts the device by itself when a file it replaces is in use (`vfs365np.dll`, which Explorer loads). With it, exit code 3010 means done, with a restart pending (Intune: soft reboot).
 
@@ -44,6 +44,13 @@ Both add a Start menu entry "VFS365" that starts the drive again after it was cl
 ## Upgrades
 
 Install the newer setup or MSI. The installer stops running agents with `vfs365.exe machine-stop` (pending changes upload first) and starts them again for every signed-in user with `vfs365.exe machine-start` after the upgrade, so users keep their drive. A `vfs365np.dll` that Explorer has loaded is replaced at the next restart; the old one keeps working until then.
+
+When a release bundles a newer WinFsp (1.0.0: WinFsp 2026, 2.2), the setup updates it first:
+
+- WinFsp installs each version in a folder of its own, next to the old one; agents move to the new driver when the VFS365 step restarts them. In testing, the WinFsp update itself asked for no restart (exit code 0); with files in use, the setup may still end with 3010.
+- The setup installs WinFsp with Windows Installer's Restart Manager off. With it on, a quiet install closes every program that has WinFsp's DLL loaded through its network provider (Explorer, OneDrive, the agents) and Explorer could hang until it was restarted by hand (seen in testing). WinFsp files still in use are removed at the next restart.
+- WinFsp deployed separately (its own MSI): pass `MSIRESTARTMANAGERCONTROL=Disable` for the same reason, then install the VFS365 MSI, which restarts the agents on the new driver. Without that property, the WinFsp update closes running agents and they stay closed until the next sign-in, the Intune remediation (`machine-start`) or VFS365 in the Start menu.
+- Going back to an older WinFsp needs a restart after removing the newer one: until then its files in use count as a newer version installed, and the older MSI refuses.
 
 When an upgrade through the setup fails, the setup puts the older version back; its agents start again at the next sign-in (or from VFS365 in the Start menu). A release built again under the same version replaces the installed one instead of installing next to it. A repair (Settings, Apps, or `msiexec /f`) only puts files and registry values back; it runs none of the `vfs365.exe machine-*` steps. These run as SYSTEM without a window; their output is in the MSI log (`msiexec /l*v <log>`).
 
@@ -269,7 +276,7 @@ At each start the agent checks whether the name VFS365 resolves. When it does, t
 
 `vfs365.exe health` checks the device and the signed-in user's drive: exit code 0 when nothing needs a fix, 1 with the reasons, 2 for a wrong command line. `--json` gives the result as JSON with a one-line `Summary`. `--all-users`, as SYSTEM or an elevated administrator, checks every signed-in session (active or disconnected) instead of the current one.
 
-- Device: WinFsp installed (the version is shown), `WinFsp.Np` and `VFS365.Np` in the network provider order.
+- Device: WinFsp installed, and not older than the version VFS365 needs (2.2 from 1.0.0 on; the version is shown), `WinFsp.Np` and `VFS365.Np` in the network provider order.
 - Per user: an agent runs in the session; its status (`%LOCALAPPDATA%\VFS365\status.json`, written when something changes and at least every 5 minutes) is less than 15 minutes old; the drive is mounted (an agent started less than 5 minutes ago may still be starting); no sign-in is needed.
 - Shown but not counted: offline, throttled, files waiting to upload, changes kept on the PC, whether the event source is registered.
 
@@ -278,7 +285,7 @@ For Intune Remediations (Devices, Scripts and remediations, Create), use the scr
 - Detection `Detect-VFS365.ps1` runs `vfs365.exe health --all-users --json` from `C:\Program Files\VFS365` and prints its summary line, which Intune shows as the detection output. Exit 1 (remediate) when something is unhealthy, VFS365 is missing or health gives no report.
 - Remediation `Remediate-VFS365.ps1` runs `vfs365.exe machine-setup` (VFS365.Np back in the provider order) and `vfs365.exe machine-start` (the agent in every signed-in session without one), waits up to a minute for a started agent to mount, and prints the health summary with what the steps did.
 - Run this script using the logged-on credentials: **No** (SYSTEM). Run script in 64-bit PowerShell: **Yes**. Enforce script signature check: **No**, unless you sign the scripts. Schedule: hourly or daily.
-- What remediation can't fix stays in the output: a user who must sign in (Sign in in the tray), a missing WinFsp (deploy the setup or the WinFsp MSI), a policy that sets the provider order without `WinFsp.Np` or `VFS365.Np` (fix that policy; it would replace the order again).
+- What remediation can't fix stays in the output: a user who must sign in (Sign in in the tray), a missing or too old WinFsp (deploy the setup or the WinFsp MSI), a policy that sets the provider order without `WinFsp.Np` or `VFS365.Np` (fix that policy; it would replace the order again).
 
 ## Windows Event Log
 
@@ -335,12 +342,12 @@ Read them with `Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Provid
 - Elevated apps ("Run as administrator") don't see VFS365's drive letter: Windows gives an elevated process its own set of drive letters. Use the UNC path `\\VFS365\<user>` there.
 - "SharePoint has the library read-only for now" in the log: SharePoint answered `403 serviceReadOnly` ("Database Is Read Only"), usually during maintenance or while a site is moved, and it passes. The change check backs off (up to 30 minutes), saves into that library wait and retry, and the log says when it works again. If it lasts for days, check the site in the SharePoint admin center (a read-only lock or an archived site).
 - A file fails to open once with "The volume for a file has been externally altered so that the opened file is no longer valid", and the log has a line "... bytes listed, ... served": Microsoft 365 served the file with another length than it listed. The file changed after the folder was listed, or SharePoint wrote library properties into an Office file as it served it. Opening it again works. Downloads that break off are tried twice more; only when all three attempts fail does the log get an `error: reading <path>` line (which monitoring reports).
-- Known WinFsp 2.1 issue: scripts that enumerate deep trees recursively (`Get-ChildItem -Recurse`, .NET `AllDirectories`) can fail with "The network path was not found". Explorer is not affected. Fixed in WinFsp 2026 (2.2), which a later release will bundle.
+- The tray says WinFsp is too old, or `vfs365 health` does: WinFsp was deployed separately and is older than the one this VFS365 needs (2.2 from 1.0.0 on). Deploy the setup, or the WinFsp MSI from it, and choose Retry in the tray.
 
 ## Known limitations
 
 - **Searches VFS365 can't see** still read every folder: searches in programs' Open and Save dialogs, and searches in This PC or Home (they include the drive). Use "Search in Microsoft 365" in the VFS365 menu there; in Open and Save dialogs it is in the right-click menu too.
 - **Explorer's search filters** that SharePoint doesn't know (`kind:`, `datemodified:`, `size:`) aren't passed on; `ext:` and `type:` become `filetype:`.
 - **x64 apps on ARM64 devices** can open and save files on the drive, but typing or pasting a `\\VFS365\<user>` path into their file dialogs or address bars doesn't resolve. Windows loads network providers from System32 into x64 processes too, and VFS365's provider there is ARM64 only; serving both needs an ARM64X build, which its C toolchain (Zig) can't make yet. Use the drive letter or the navigation pane entry in those apps; ARM64 and 32-bit apps aren't affected.
-- **`winfsp-msil.dll` is unsigned** in signed releases (see [What a release contains](#what-a-release-contains)): allow it by hash where App Control or WDAC requires signed code.
+- **`winfsp-msil.dll` is unsigned** in signed releases (see [What a release contains](#what-a-release-contains)): allow it by hash where App Control or WDAC requires signed code, and update that rule when a release moves to another WinFsp.
 - **`\\VFS365` on the network** while the drive isn't running: see [The name VFS365 on the network](#the-name-vfs365-on-the-network).

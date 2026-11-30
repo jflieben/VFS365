@@ -77,9 +77,9 @@ if(-not $dotnet){ Throw "No .NET 10 SDK found. Install one, or extract the porta
 
 #WinFsp bundled with every release, unmodified; checked against the digest GitHub publishes
 $winFsp = @{
-    Name = 'winfsp-2.1.25156.msi'
-    Url = 'https://github.com/winfsp/winfsp/releases/download/v2.1/winfsp-2.1.25156.msi'
-    Sha256 = '073a70e00f77423e34bed98b86e600def93393ba5822204fac57a29324db9f7a'
+    Name = 'winfsp-2.2.26323.msi'
+    Url = 'https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi'
+    Sha256 = '36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19'
 }
 
 #Zig (zig cc) builds the network provider without a C runtime; a build tool only, nothing of it ships. The workflows key their Zig
