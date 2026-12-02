@@ -63,6 +63,51 @@ public sealed class SharePointDiscoveryApiTests
         Assert.Contains(server.Requests, r => r.EndsWith("/_api/site"));
     }
 
+    const string BobWeb = """{ "Id": "bbbbbbbb-0000-0000-0000-000000000002", "Title": "Bob Jansen", "Url": "https://contoso-my.sharepoint.com/personal/bob_contoso_com" }""";
+    const string BobSite = """{ "Id": "aaaaaaaa-0000-0000-0000-000000000001", "ReadOnly": false, "WriteLocked": false }""";
+    const string BobLists = """{ "value": [ { "Id": "cccccccc-0000-0000-0000-000000000003", "Title": "Documenten", "BaseTemplate": 700, "Hidden": false, "ItemCount": 3, "EntityTypeName": "Documents" } ] }""";
+    const string BobList = """{ "Id": "cccccccc-0000-0000-0000-000000000003", "Title": "Documenten", "BaseTemplate": 700, "Hidden": false, "ItemCount": 3, "EntityTypeName": "Documents" }""";
+    const string NotFound = """{ "error": { "code": "-2130575338, Microsoft.SharePoint.SPException", "message": { "value": "Not found." } } }""";
+
+    [Theory]
+    [InlineData("https://contoso-my.sharepoint.com/personal/bob_contoso_com/_layouts/15/onedrive.aspx?id=%2Fpersonal%2Fbob_contoso_com%2FDocuments%2FProject")]
+    [InlineData("https://contoso-my.sharepoint.com/my?id=%2Fpersonal%2Fbob_contoso_com%2FDocuments")]
+    [InlineData("https://contoso-my.sharepoint.com/personal/bob_contoso_com/Documents/Project")]
+    public async Task A_colleagues_onedrive_link_resolves_to_its_library(string link)
+    {
+        var server = new Server(("/personal/bob_contoso_com/_api/web/GetList", HttpStatusCode.OK, BobList), ("/personal/bob_contoso_com/_api/web/lists", HttpStatusCode.OK, BobLists),
+            ("/personal/bob_contoso_com/_api/site/rootweb", HttpStatusCode.OK, """{ "WebTemplate": "SPSPERS", "Configuration": 10 }"""),
+            ("/personal/bob_contoso_com/_api/site", HttpStatusCode.OK, BobSite), ("/personal/bob_contoso_com/_api/web", HttpStatusCode.OK, BobWeb),
+            ("/_api/web", HttpStatusCode.NotFound, NotFound));
+
+        var location = await Api(server).ResolveLocationAsync(link, default);
+
+        Assert.NotNull(location);
+        Assert.Equal("Bob Jansen", location.SiteTitle);
+        var library = Assert.Single(location.Libraries);
+        Assert.Equal("Documenten", library.List.Title);
+        Assert.True(LibraryRules.Evaluate(library.List).Include);
+        Assert.DoesNotContain(server.Requests, r => r.Contains("_layouts") || r.Equals("/_api/web") || r.StartsWith("/my"));
+    }
+
+    [Fact]
+    public async Task A_onedrive_sharing_link_takes_the_onedrives_libraries_and_never_the_mysite_host()
+    {
+        var server = new Server(("/personal/bob_contoso_com/_api/web/GetList", HttpStatusCode.NotFound, NotFound), ("/personal/bob_contoso_com/_api/web/lists", HttpStatusCode.OK, BobLists),
+            ("/personal/bob_contoso_com/_api/site/rootweb", HttpStatusCode.OK, """{ "WebTemplate": "SPSPERS" }"""),
+            ("/personal/bob_contoso_com/_api/site", HttpStatusCode.OK, BobSite), ("/personal/bob_contoso_com/EqToken/_api/web", HttpStatusCode.NotFound, NotFound),
+            ("/personal/bob_contoso_com/_api/web", HttpStatusCode.OK, BobWeb), ("/_api/web", HttpStatusCode.OK, """{ "Id": "x", "Title": "MySite host", "Url": "https://contoso-my.sharepoint.com" }"""));
+
+        var location = await Api(server).ResolveLocationAsync("https://contoso-my.sharepoint.com/:f:/g/personal/bob_contoso_com/EqToken?e=1", default);
+        Assert.Equal("Documenten", Assert.Single(location!.Libraries).List.Title);
+        Assert.Contains(server.Requests, r => r.EndsWith("/personal/bob_contoso_com/_api/web/lists"));
+
+        // A OneDrive the user can't open is nothing found, not the MySite host's libraries
+        var gone = new Server(("/personal/", HttpStatusCode.NotFound, NotFound), ("/_api/web", HttpStatusCode.OK, """{ "Id": "x", "Title": "MySite host", "Url": "https://contoso-my.sharepoint.com" }"""));
+        Assert.Null(await Api(gone).ResolveLocationAsync("https://contoso-my.sharepoint.com/personal/bob_contoso_com/Documents", default));
+        Assert.DoesNotContain(gone.Requests, r => r == "/_api/web");
+    }
+
     [Fact]
     public async Task A_site_in_maintenance_still_fails_its_lookup()
     {

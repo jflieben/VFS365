@@ -53,17 +53,16 @@ public sealed class AgentSettingsTests : IDisposable
         Assert.Equal(DriveScope.All, settings.Scope);
         Assert.False(settings.NavigationPane);
         Assert.Equal(["*/sites/*"], settings.IncludedSites);
-        Assert.Equal(["*/sites/HR*", "*/sites/Legal*", AgentSettings.PersonalSites], settings.ExcludedSites);
+        Assert.Equal(["*/sites/HR*", "*/sites/Legal*"], settings.ExcludedSites);
     }
 
     [Fact]
-    public void Colleagues_onedrives_stay_hidden_when_policy_sets_its_own_exclusions()
+    public void Exclusions_no_longer_carry_colleagues_onedrives()
     {
-        Assert.Equal(["*/sites/HR*", "*/personal/*"], Load("""{ "ExcludedSites": ["*/sites/HR*"] }""").ExcludedSites);
-        Assert.Equal(["*/PERSONAL/*", "*/sites/HR*"], Load("""{ "ExcludedSites": ["*/PERSONAL/*", "*/sites/HR*"] }""").ExcludedSites);
-        Assert.Null(Load("{}").ExcludedSites); // the built-in list has it
-        Assert.Contains("*/personal/*", new Vfs365.Core.Discovery.DiscoveryOptions().ExcludedSites);
-        Assert.Contains("*/personal/*", Load("""{ "ExcludedSites": ["*/sites/HR*"] }""").Effective().Single(s => s.Name == "ExcludedSites").Value);
+        Assert.Equal(["*/sites/HR*"], Load("""{ "ExcludedSites": ["*/sites/HR*"] }""").ExcludedSites);
+        Assert.Null(Load("{}").ExcludedSites);
+        Assert.DoesNotContain("*/personal/*", new Vfs365.Core.Discovery.DiscoveryOptions().ExcludedSites);
+        Assert.Contains("*/portals/personal/*", new Vfs365.Core.Discovery.DiscoveryOptions().ExcludedSites);
     }
 
     static AgentSettings Policy(params (string Name, object Value)[] values) =>

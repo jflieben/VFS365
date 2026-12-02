@@ -1,5 +1,3 @@
-using System.Text.RegularExpressions;
-using System.Web;
 using Vfs365.Core;
 using Vfs365.Core.Discovery;
 using Vfs365.Core.Drive;
@@ -26,20 +24,12 @@ public sealed record WhyContext(DiscoveryOptions Options, IReadOnlyList<string> 
     /// <summary>Whether the drive shows the library: discovery keeps it, yet DefaultLibrarySites may leave it out.</summary>
     internal bool Shows(LibraryEntry library) => Drive().VolumePathOfLibrary(library.Key) is not null;
 
+    /// <summary>The drive as the agent builds it from the state: names of sites, libraries, shared items and colleagues' OneDrives.</summary>
     DriveNamespace Drive() => drive ??= DriveNamespace.Build(State?.OneDrive ?? new MyDrive("", ""), State?.Libraries ?? [], (_, _) => Task.FromResult(""), Scope,
-        defaultLibrarySites: DefaultLibrarySites);
-    IReadOnlyDictionary<string, string>? sharedNames;
+        shared: SharedWithMe ? State?.Shared?.Items ?? [] : null, defaultLibrarySites: DefaultLibrarySites);
 
-    /// <summary>Where a shared item shows, as Windows shows it; null when the drive has no Shared with me folder.</summary>
-    internal string? PathOf(SharedItem item)
-    {
-        if (Scope != DriveScope.All || !SharedWithMe)
-        {
-            return null;
-        }
-        sharedNames ??= DriveNamespace.SharedNames(State?.Shared?.Items ?? []);
-        return sharedNames.TryGetValue(item.Key, out var name) ? WindowsPath($@"\{DriveNamespace.SharedFolderName}\{name}") : null;
-    }
+    /// <summary>Where a shared item shows, as Windows shows it; null when the drive has no Shared with me list.</summary>
+    internal string? PathOf(SharedItem item) => Drive().VolumePathOfShared(item.Key) is { } path ? WindowsPath(path) : null;
 
     /// <summary>The library's folder as Windows shows it, with the names the drive gives the state's libraries.</summary>
     internal string PathOf(LibraryEntry library)
@@ -58,7 +48,7 @@ public sealed record WhyAnswer(bool Shown, IReadOnlyList<string> Lines);
 /// templates, the library rules (LibraryRules), libraries search missed in runs in a row (DiscoveryReconciler), pins, errors, and
 /// what search can't find. A browser link (site, library, folder, file or sharing link) or part of a name.
 /// </summary>
-public static partial class LocationExplainer
+public static class LocationExplainer
 {
     const int MaxListed = 30;
 
@@ -105,24 +95,35 @@ public static partial class LocationExplainer
         var shared = (state?.Shared?.Items ?? []).Where(i => i.WebUrl is { } web && Under(target, Uri.UnescapeDataString(web).TrimEnd('/'))).ToList();
         var sharedShown = ExplainShared(shared, context, lines);
 
-        // OneDrive: the user's own shows as OneDrive (Scope All or OneDrive); colleagues' only what they shared with the user
+        // OneDrive: the user's own shows as OneDrive (Scope All or OneDrive); a colleague's once added by link (pinned), and what they
+        // shared with the user by name
         if (host.Split('.')[0].EndsWith("-my", StringComparison.OrdinalIgnoreCase))
         {
-            var own = state?.OneDrive?.WebUrl is { } mine && Under(target, PersonalSite(mine));
+            var own = state?.OneDrive?.WebUrl is { } mine && SharePointUrls.SamePersonalSite(target, mine);
             if (!own)
             {
-                if (shared.Count == 0)
+                var personal = SharePointUrls.PersonalSite(target);
+                bool OnIt(string url) => personal is not null && SharePointUrls.SamePersonalSite(url, personal);
+                var known = (state?.Libraries ?? []).Any(l => OnIt(l.WebUrl)) || context.PolicyPins.Concat(context.UserPins).Any(OnIt)
+                    || (context.Report?.Errors.Any(e => OnIt(e.WebUrl)) ?? false);
+                if (!known)
                 {
-                    lines.Add("OneDrive:   a colleague's OneDrive. Only what was shared with you by name shows, in Shared with me (Scope All); " +
-                        "this link isn't in the last list of what was shared with you ('vfs365 shared' reads it now). Open it in the browser.");
+                    lines.Add("OneDrive:   a colleague's OneDrive. " + (personal is null ? "" : context.Scope == DriveScope.OneDrive
+                        ? $"It doesn't show: Scope is OneDrive ({Source(context, "Scope")}), which shows only your own. "
+                        : $"Add it by link (Add a library by link in the VFS365 menu, or 'vfs365 pin {new Uri(personal).AbsoluteUri}') and it shows " +
+                          (context.Scope == DriveScope.All ? $@"in {DriveNamespace.SharedFolderName} as a folder named after them. " : "among the sites. ")) +
+                        (shared.Count == 0 ? "What they shared with you by name shows in Shared with me (Scope All); this link isn't in the last list of that ('vfs365 shared' reads it now)." : ""));
+                    return sharedShown;
                 }
-                return sharedShown;
             }
-            var visible = context.Scope != DriveScope.SharePoint;
-            lines.Add(visible
-                ? $"Shown:      your OneDrive, at {context.WindowsPath(context.Scope == DriveScope.OneDrive ? @"\" : @"\OneDrive")}"
-                : $"Not shown:  your OneDrive. Scope is SharePoint ({Source(context, "Scope")}), which shows only SharePoint sites; Scope All or OneDrive shows the OneDrive.");
-            return visible;
+            else
+            {
+                var visible = context.Scope != DriveScope.SharePoint;
+                lines.Add(visible
+                    ? $"Shown:      your OneDrive, at {context.WindowsPath(context.Scope == DriveScope.OneDrive ? @"\" : @"\OneDrive")}"
+                    : $"Not shown:  your OneDrive. Scope is SharePoint ({Source(context, "Scope")}), which shows only SharePoint sites; Scope All or OneDrive shows the OneDrive.");
+                return visible;
+            }
         }
         if (context.Scope == DriveScope.OneDrive)
         {
@@ -197,9 +198,7 @@ public static partial class LocationExplainer
         {
             if (context.Options.ExcludedSites.FirstOrDefault(p => Wildcard.IsMatch(ruleWeb, p)) is { } excluded)
             {
-                lines.Add(excluded.Equals("*/personal/*", StringComparison.OrdinalIgnoreCase)
-                    ? "Excluded:   colleagues' OneDrives never show (*/personal/*)."
-                    : $"Excluded:   {ruleWeb} matches ExcludedSites pattern '{excluded}' ({Source(context, "ExcludedSites")}); exclusions win. A pinned location shows anyway.");
+                lines.Add($"Excluded:   {ruleWeb} matches ExcludedSites pattern '{excluded}' ({Source(context, "ExcludedSites")}); exclusions win. A pinned location shows anyway.");
             }
             else if (!context.Options.IncludedSites.Any(p => Wildcard.IsMatch(ruleWeb, p)))
             {
@@ -292,6 +291,7 @@ public static partial class LocationExplainer
     static string Plain(string reason, WhyContext context) => reason switch
     {
         "Site excluded by pattern" => $"the site matches an ExcludedSites pattern ({Source(context, "ExcludedSites")}); a pinned location shows anyway",
+        DiscoveryService.OneDriveReason => "a OneDrive: search never shows one; a colleague's shows once added by link ('vfs365 pin'), your own as OneDrive",
         "Site not included by pattern" => $"the site matches none of the IncludedSites patterns ({Source(context, "IncludedSites")}); a pinned location shows anyway",
         LibraryRules.HiddenReason => "the library is hidden in SharePoint (list setting); checked again weekly",
         "System or catalog library" => "a system library (site assets, pages, style library and the like) or a catalog",
@@ -335,6 +335,11 @@ public static partial class LocationExplainer
             var verdict = LibraryRules.Evaluate(library.List);
             lines.Add($"            {library.List.Title}: {(verdict.Include ? verdict.Access == LibraryAccess.ReadOnly ? "shows read-only (requires check-out)" : "shows" : $"left out, {verdict.Reason}")}");
         }
+        if (SharePointUrls.PersonalSite(location.WebUrl) is not null)
+        {
+            lines.Add($"Search:     not used for a OneDrive: discovery never shows one from search; added by link ('vfs365 pin {url}') a colleague's shows in Shared with me");
+            return lines;
+        }
         try
         {
             var hits = (await searchSite(location.WebUrl, ct)).Where(h => SameUrl(h.WebUrl, location.WebUrl)).ToList();
@@ -350,42 +355,8 @@ public static partial class LocationExplainer
         return lines;
     }
 
-    /// <summary>
-    /// The SharePoint path a browser link stands for, decoded and without a trailing slash: sharing links (/:w:/r/sites/x/..., /:w:/s/x/...
-    /// for /sites/x, t for /teams/x), view and folder links (?id= or RootFolder=), and pages (_layouts, Forms, SitePages) as the web or
-    /// library they belong to.
-    /// </summary>
-    public static string SharePointPath(Uri uri)
-    {
-        var path = Uri.UnescapeDataString(uri.AbsolutePath);
-        if (SharingLink().Match(path) is { Success: true } share)
-        {
-            var rest = share.Groups[2].Value;
-            var first = rest.Split('/')[0];
-            path = share.Groups[1].Value.ToLowerInvariant() switch
-            {
-                "s" => $"/sites/{first}",
-                "t" => $"/teams/{first}",
-                _ => $"/{rest}",
-            };
-        }
-        var query = HttpUtility.ParseQueryString(uri.Query);
-        if ((query["id"] ?? query["RootFolder"]) is { } folder && folder.StartsWith('/'))
-        {
-            path = folder;
-        }
-        foreach (var page in new[] { "/_layouts/", "/Forms/", "/SitePages/", "/_api/", "/_vti_bin/" })
-        {
-            if (path.IndexOf(page, StringComparison.OrdinalIgnoreCase) is var at and >= 0)
-            {
-                path = path[..at];
-            }
-        }
-        return path.TrimEnd('/');
-    }
-
-    [GeneratedRegex(@"^/:[a-z]:/([a-z])/(.*)$", RegexOptions.IgnoreCase)]
-    private static partial Regex SharingLink();
+    /// <summary>The SharePoint path a browser link stands for (<see cref="SharePointUrls.LocationPath"/>).</summary>
+    public static string SharePointPath(Uri uri) => SharePointUrls.LocationPath(uri);
 
     /// <summary>A site collection's URL from a path: /sites/x, /teams/x or /portals/x, else the root site.</summary>
     static string SiteCollection(string host, string[] segments) =>
@@ -408,15 +379,6 @@ public static partial class LocationExplainer
         new[] { internalName, title }.Any(name => name is not null && Squash(name).Equals(Squash(segment), StringComparison.OrdinalIgnoreCase));
 
     static string Squash(string name) => string.Concat(name.Where(c => !char.IsWhiteSpace(c) && c != '_'));
-
-    /// <summary>The personal site of a OneDrive URL (https://contoso-my.sharepoint.com/personal/ann_contoso_com).</summary>
-    static string PersonalSite(string oneDriveUrl)
-    {
-        var root = Root(oneDriveUrl);
-        var uri = new Uri(root);
-        var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        return segments.Length >= 2 ? $"https://{uri.Host}/{segments[0]}/{segments[1]}" : root;
-    }
 
     static string Source(WhyContext context, string setting) => context.Source?.Invoke(setting) ?? "default";
 

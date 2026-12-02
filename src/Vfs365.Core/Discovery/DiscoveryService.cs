@@ -8,6 +8,12 @@ public sealed class DiscoveryService(ISharePointDiscoveryApi api, DiscoveryOptio
     public const int SearchPageSize = 500;
     const int MaxSearchPages = 200;
 
+    /// <summary>
+    /// A OneDrive's libraries in search results (other geos' OneDrives; the query leaves out the home geo's): never shown from search,
+    /// whatever the site patterns say. A colleague's OneDrive shows when pinned (added by link), the user's own as OneDrive.
+    /// </summary>
+    public const string OneDriveReason = "OneDrive (shows when added by link)";
+
     /// <summary>A site's search hits by what they need: a first read, a read again (metadata expired), or nothing (fresh).</summary>
     sealed record SitePlan(string WebUrl, string? Template)
     {
@@ -84,7 +90,8 @@ public sealed class DiscoveryService(ISharePointDiscoveryApi api, DiscoveryOptio
         foreach (var site in hits.DistinctBy(library => library.Key).GroupBy(library => library.WebUrl, StringComparer.OrdinalIgnoreCase))
         {
             var template = site.Select(library => library.SiteTemplate).FirstOrDefault(t => t is not null);
-            var siteRule = Wildcard.MatchesAny(site.Key, options.ExcludedSites) ? "Site excluded by pattern"
+            var siteRule = SharePointUrls.PersonalSite(site.Key) is not null ? OneDriveReason
+                : Wildcard.MatchesAny(site.Key, options.ExcludedSites) ? "Site excluded by pattern"
                 : !Wildcard.MatchesAny(site.Key, options.IncludedSites) ? "Site not included by pattern"
                 : options.TemplateRule(template);
             if (siteRule is not null)

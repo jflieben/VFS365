@@ -15,7 +15,7 @@ One location in Explorer, named by policy (default "VFS365"), with every library
 ```
 VFS365 (navigation pane), \\VFS365\<user>, optionally a drive letter
 ├── OneDrive                  with Scope = All (the default) or OneDrive
-├── Shared with me            with Scope = All: files and folders others shared with you
+├── Shared with me            with Scope = All: files and folders others shared with you, and colleagues' OneDrives you added by link
 └── Sites                     with Scope = All; with SharePoint these are the root
     ├── Finance
     │   ├── Documents

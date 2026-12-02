@@ -36,7 +36,7 @@ For a drive letter only, set a letter here and disable "Show in the navigation p
       <string id="IncludedSites_Help">Site URL patterns to show, one per line. * matches any characters; patterns match the whole URL. Default: */sites/* and */teams/*. Exclusions win.</string>
 
       <string id="ExcludedSites">Excluded sites</string>
-      <string id="ExcludedSites_Help">Site URL patterns to hide, one per line, for example */sites/HR*. Replaces the built-in list (app catalog, content type hub, Viva Engage and similar system sites). Colleagues' OneDrives (*/personal/*) stay hidden either way.</string>
+      <string id="ExcludedSites_Help">Site URL patterns to hide, one per line, for example */sites/HR*. Replaces the built-in list (app catalog, content type hub, Viva Engage and similar system sites). OneDrives never come from search, so they need no pattern here.</string>
 
       <string id="IncludedSiteTemplates">Included site templates</string>
       <string id="IncludedSiteTemplates_Help">Show only libraries of sites with these templates, one per line: GROUP (team sites with a Microsoft 365 group, including Teams), SITEPAGEPUBLISHING (communication sites), TEAMCHANNEL (private and shared channel sites), STS (team sites without a group). * matches any characters. A subsite counts as its site collection's template; a number after # is ignored. Default: all templates. Exclusions win; vfs365.exe discover shows each library's template.</string>
@@ -56,7 +56,7 @@ For a drive letter only, set a letter here and disable "Show in the navigation p
 Disabled: no "Uploaded" notifications. Conflict copies and uploads that wait are always notified.</string>
 
       <string id="PinnedLocations">Pinned locations</string>
-      <string id="PinnedLocations_Help">Site or library addresses to show for everyone who can open them, one per line, also where SharePoint Search doesn't find them (Restricted Content Discovery, sites excluded from search, the root site, portals, new sites). A link copied from the browser works. Users add their own with vfs365.exe pin.</string>
+      <string id="PinnedLocations_Help">Site or library addresses to show for everyone who can open them, one per line, also where SharePoint Search doesn't find them (Restricted Content Discovery, sites excluded from search, the root site, portals, new sites). A link copied from the browser works. A colleague's OneDrive shows in Shared with me, named after them. Users add their own with Add a library by link in the tray menu or vfs365.exe pin.</string>
 
       <string id="DefaultLibrarySites">Sites that open in their default library</string>
       <string id="DefaultLibrarySites_Help">Sites whose folder is their default document library, one entry per line: Sites\Finance\General instead of Sites\Finance\Documents\General. An entry with a slash is a site address pattern (* matches any characters, as in Included sites), any other a site template (as in Included site templates): GROUP covers every Teams and Microsoft 365 group site.

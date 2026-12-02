@@ -2,7 +2,10 @@ using System.Text.Json;
 
 namespace Vfs365.Agent;
 
-/// <summary>Site and library URLs the user pinned with 'vfs365 pin' (%LOCALAPPDATA%\VFS365\pinned.json), shown next to the admin's PinnedLocations.</summary>
+/// <summary>
+/// Site, library and colleague OneDrive URLs the user pinned with 'vfs365 pin' (%LOCALAPPDATA%\VFS365\pinned.json), shown next to the
+/// admin's PinnedLocations.
+/// </summary>
 static class UserPins
 {
     public static string FilePath { get; } = Path.Combine(DiscoveryStore.DataDirectory, "pinned.json");

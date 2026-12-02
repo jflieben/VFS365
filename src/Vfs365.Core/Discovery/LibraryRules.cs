@@ -19,8 +19,14 @@ public static class LibraryRules
 
     public const string HiddenReason = "Hidden library";
 
-    /// <summary>Static exclusions earlier versions cached that are checked again now: hiding a library can be undone (until 0.3.2 static).</summary>
-    public static bool NoLongerStatic(string reason) => reason == HiddenReason;
+    /// <summary>BaseTemplate of a document library, and of a OneDrive's (MySite document library, "Documents" in every OneDrive).</summary>
+    public const int DocumentLibrary = 101, OneDriveLibrary = 700;
+
+    /// <summary>
+    /// Static exclusions earlier versions cached that are checked again now: hiding a library can be undone (until 0.3.2 static), and a
+    /// OneDrive's library shows since 1.0.0.
+    /// </summary>
+    public static bool NoLongerStatic(string reason) => reason == HiddenReason || reason == $"Not a standard document library (BaseTemplate {OneDriveLibrary})";
 
     /// <summary>Internal names (EntityTypeName) of system libraries, compared without spaces. These don't follow the site language.</summary>
     static readonly HashSet<string> SystemInternalNames = new(StringComparer.OrdinalIgnoreCase)
@@ -42,7 +48,7 @@ public static class LibraryRules
         {
             return LibraryVerdict.Excluded(HiddenReason, false);
         }
-        if (list.BaseTemplate is int template && template != 101)
+        if (list.BaseTemplate is int template && template is not (DocumentLibrary or OneDriveLibrary))
         {
             return LibraryVerdict.Excluded($"Not a standard document library (BaseTemplate {template})", true);
         }

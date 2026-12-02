@@ -171,11 +171,11 @@ public sealed class SharePointDiscoveryApi(M365Client client) : ISharePointDisco
     {
         var target = new Uri(url.Trim());
         var host = target.GetLeftPart(UriPartial.Authority);
-        var segments = Uri.UnescapeDataString(target.AbsolutePath).Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var segments = SharePointUrls.LocationPath(target).Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
 
         // The web: the longest leading part of the path that answers as one (a folder or view link points below it)
-        // never above the site collection of a /sites/x, /teams/x or /portals/x URL (a wrong link mustn't land on the root site)
-        var minimum = segments.Length >= 2 && segments[0].ToLowerInvariant() is "sites" or "teams" or "portals" ? 2 : 0;
+        // never above the site collection of a /sites/x, /teams/x, /portals/x or /personal/x URL (a wrong link mustn't land on the root site)
+        var minimum = segments.Length >= 2 && segments[0].ToLowerInvariant() is "sites" or "teams" or "portals" or "personal" ? 2 : 0;
         JsonDocument? web = null;
         var webDepth = segments.Length;
         for (; webDepth >= minimum && web is null; webDepth--)
@@ -197,24 +197,23 @@ public sealed class SharePointDiscoveryApi(M365Client client) : ISharePointDisco
             var siteId = Str(site.RootElement, "Id")!;
             var webSegments = new Uri(webUrl).AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries).Length;
 
+            // The library: the longest part of the path below the web that is a list root
             var libraries = new List<PinnedLibrary>();
-            if (segments.Length <= webSegments)
+            for (var depth = segments.Length; depth > webSegments && libraries.Count == 0; depth--)
             {
-                using var lists = await RequiredAsync(new Uri($"{webUrl}/_api/web/lists?$select=Id,{ListSelect}&$filter=BaseTemplate eq 101"), ct);
-                libraries.AddRange(ParseLists(lists.RootElement));
-            }
-            else
-            {
-                // The library: the longest part of the path below the web that is a list root
-                for (var depth = segments.Length; depth > webSegments && libraries.Count == 0; depth--)
+                var listPath = Uri.EscapeDataString(("/" + string.Join('/', segments.Take(depth))).Replace("'", "''"));
+                using var list = await ProbeAsync(new Uri($"{webUrl}/_api/web/GetList(@p)?@p='{listPath}'&$select=Id,{ListSelect}"), ct);
+                if (list is not null)
                 {
-                    var listPath = Uri.EscapeDataString(("/" + string.Join('/', segments.Take(depth))).Replace("'", "''"));
-                    using var list = await ProbeAsync(new Uri($"{webUrl}/_api/web/GetList(@p)?@p='{listPath}'&$select=Id,{ListSelect}"), ct);
-                    if (list is not null)
-                    {
-                        libraries.Add(new PinnedLibrary(Str(list.RootElement, "Id")!, ParseList(list.RootElement)));
-                    }
+                    libraries.Add(new PinnedLibrary(Str(list.RootElement, "Id")!, ParseList(list.RootElement)));
                 }
+            }
+            // A site link, or a OneDrive link whose path names no library (a sharing link's token): the web's libraries
+            if (segments.Length <= webSegments || libraries.Count == 0 && SharePointUrls.PersonalSite(webUrl) is not null)
+            {
+                using var lists = await RequiredAsync(new Uri($"{webUrl}/_api/web/lists?$select=Id,{ListSelect}" +
+                    $"&$filter=BaseTemplate eq {LibraryRules.DocumentLibrary} or BaseTemplate eq {LibraryRules.OneDriveLibrary}"), ct);
+                libraries.AddRange(ParseLists(lists.RootElement));
             }
             return new PinnedLocation(webUrl, siteId, webId, title, siteMetadata, libraries, await SiteTemplateAsync(webUrl, ct));
         }

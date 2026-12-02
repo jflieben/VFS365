@@ -294,6 +294,24 @@ public class DiscoveryServiceTests
     }
 
     [Fact]
+    public async Task Onedrives_never_show_from_search_and_a_pinned_colleagues_onedrive_does()
+    {
+        const string bob = "https://contosoeur-my.sharepoint.com/personal/bob_contoso_com", ann = "https://contosoeur-my.sharepoint.com/personal/ann_contoso_com";
+        var api = new FakeApi();
+        api.Add("Finance", Id(1), "Documents");
+        // Another geo's OneDrives come back from search (the query leaves out only the home geo's)
+        api.Hits.Add(new DiscoveredLibrary(Id(60), Id(61), Id(62), ann, ann, "Ann", "Documents"));
+        api.Lists[$"{ann}|{Id(62)}"] = new ListMetadata("Documents", false, LibraryRules.OneDriveLibrary, false, false, null, false, false, 5);
+        api.Pins[bob] = new PinnedLocation(bob, Id(70), Id(71), "Bob Jansen", new SiteMetadata(false, false),
+            [new PinnedLibrary(Id(72), new ListMetadata("Documenten", false, LibraryRules.OneDriveLibrary, false, false, null, false, false, 3, "Documents"))]);
+
+        var run = await new DiscoveryService(api, new DiscoveryOptions { ExcludedSites = [], PinnedLocations = [bob] }).RunAsync(null);
+
+        Assert.Equal(["Bob Jansen / Documenten", "Finance / Documents"], run.Libraries.Select(l => $"{l.SiteTitle} / {l.LibraryTitle}").Order());
+        Assert.Contains(run.Skipped, s => s.WebUrl == ann && s.Reason == DiscoveryService.OneDriveReason);
+    }
+
+    [Fact]
     public async Task A_pinned_site_carries_its_template_like_a_searched_one()
     {
         var api = new FakeApi();

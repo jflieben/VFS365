@@ -82,7 +82,8 @@ public enum DriveScope { All, OneDrive, SharePoint }
 
 /// <summary>
 /// The fixed top of the tree: OneDrive\, Sites\&lt;site&gt;\&lt;library&gt;\ (Sites\&lt;site&gt;\ for a site that is its default library,
-/// <see cref="DefaultLibrarySites"/>) and Shared with me\, or just the OneDrive or the sites as the root. The library and shared sets can
+/// <see cref="DefaultLibrarySites"/>) and Shared with me\, or just the OneDrive or the sites as the root. With Scope All a colleague's
+/// OneDrive (the libraries of another user's personal site, pinned) is in Shared with me, named after its owner, not in Sites. The library and shared sets can
 /// be replaced while mounted (discovery finishing after the mount); unchanged ones keep their mount.
 /// Folder names depend only on the set of sites, libraries and shared items, never on the order they came in: a title several sites
 /// share gets each site's URL in brackets, a name several shared items share gets each owner's name, so a remembered path never opens
@@ -98,6 +99,7 @@ public sealed class DriveNamespace
     readonly Action<LibraryEntry, string>? driveResolved;
     readonly DefaultLibrarySites defaultLibrarySites;
     readonly DriveMount? oneDriveMount;
+    readonly string? oneDriveUrl;
     readonly Lock gate = new();
     Dictionary<string, DriveMount> mounts = new(StringComparer.OrdinalIgnoreCase);
     Dictionary<string, DriveMount> sharedMounts = new(StringComparer.Ordinal);
@@ -119,6 +121,7 @@ public sealed class DriveNamespace
         (this.scope, this.resolveDriveId, this.driveResolved) = (scope, resolveDriveId, driveResolved);
         this.defaultLibrarySites = defaultLibrarySites ?? DefaultLibrarySites.None;
         oneDriveMount = oneDrive is null ? null : new DriveMount(_ => Task.FromResult(oneDrive.DriveId), false, oneDrive.DriveId);
+        oneDriveUrl = oneDrive?.WebUrl;
         layout = new Layout(new VirtualFolder(""), []);
     }
 
@@ -168,6 +171,10 @@ public sealed class DriveNamespace
     /// <summary>Whether the volume has a Shared with me folder (Scope All with the list on).</summary>
     public bool ShowsShared => scope == DriveScope.All && Volatile.Read(ref shared) is not null;
 
+    /// <summary>A library of another user's personal site: a colleague's OneDrive.</summary>
+    bool OfColleague(LibraryEntry library) =>
+        SharePointUrls.PersonalSite(library.WebUrl) is not null && !SharePointUrls.SamePersonalSite(library.WebUrl, oneDriveUrl);
+
     IReadOnlyList<string> Rebuild()
     {
         var before = Snapshot(Root);
@@ -210,8 +217,11 @@ public sealed class DriveNamespace
 
             // A web's title and URL come from its first library by key, so they don't depend on the order of the list either. A web
             // DefaultLibrarySites names keeps only its default library, which is its folder; without it, the web has no folder.
-            var webs = libraries.DistinctBy(l => l.Key).GroupBy(l => l.WebUrl, StringComparer.OrdinalIgnoreCase)
+            var all = libraries.DistinctBy(l => l.Key).GroupBy(l => l.WebUrl, StringComparer.OrdinalIgnoreCase)
                 .Select(g => g.OrderBy(l => l.Key, StringComparer.Ordinal).ToList())
+                .ToList();
+            var colleagues = scope == DriveScope.All ? all.Where(web => OfColleague(web[0])).ToList() : [];
+            var webs = all.Except(colleagues)
                 .Select(web => defaultLibrarySites.Matches(web[0].WebUrl, DefaultLibrarySites.TemplateOf(web))
                     ? (Libraries: web.Where(DefaultLibrarySites.IsDefault).Take(1).ToList(), IsLibrary: true)
                     : (Libraries: web, IsLibrary: false))
@@ -237,11 +247,32 @@ public sealed class DriveNamespace
                     mounted.Add((mount, $"{sitesPath}\\{siteNames[s]}\\{libraryNames[l]}"));
                 }
             }
-            if (scope == DriveScope.All && shared is not null)
+            if (scope == DriveScope.All && (shared is not null || colleagues.Count > 0))
             {
                 var sharedFolder = newRoot.Add(new VirtualFolder(SharedFolderName, sharedRoot: true));
-                var items = Mountable(shared);
-                var names = UniqueSharedNames(items);
+                var items = Mountable(shared ?? []);
+                var names = UniqueSharedNames(items, colleagues);
+                for (var c = 0; c < colleagues.Count; c++)
+                {
+                    // A colleague's OneDrive: its library is the folder; with several, each is a folder in it
+                    var web = colleagues[c];
+                    var name = names[items.Count + c];
+                    if (web.Count == 1)
+                    {
+                        var mount = MountOf(web[0]);
+                        sharedFolder.Add(new VirtualFolder(name, mount));
+                        mounted.Add((mount, $"\\{SharedFolderName}\\{name}"));
+                        continue;
+                    }
+                    var folder = sharedFolder.Add(new VirtualFolder(name, site: web[0].WebUrl.ToUpperInvariant()));
+                    var libraryNames = UniqueNames(web, l => SafeName(l.LibraryTitle), l => l.Key, LibrarySuffixes);
+                    for (var l = 0; l < web.Count; l++)
+                    {
+                        var mount = MountOf(web[l]);
+                        folder.Add(new VirtualFolder(libraryNames[l], mount));
+                        mounted.Add((mount, $"\\{SharedFolderName}\\{name}\\{libraryNames[l]}"));
+                    }
+                }
                 for (var i = 0; i < items.Count; i++)
                 {
                     var item = items[i];
@@ -294,11 +325,18 @@ public sealed class DriveNamespace
     public static IReadOnlyDictionary<string, string> SharedNames(IReadOnlyList<SharedItem> items)
     {
         var mountable = Mountable(items);
-        var names = UniqueSharedNames(mountable);
+        var names = UniqueSharedNames(mountable, []);
         return mountable.Select((item, i) => (item.Key, Name: names[i])).ToDictionary(n => n.Key, n => n.Name, StringComparer.Ordinal);
     }
 
-    static string[] UniqueSharedNames(IReadOnlyList<SharedItem> items)
+    /// <summary>A child of Shared with me: a shared item, or a colleague's OneDrive (named after its site's title, the owner's name).</summary>
+    sealed record SharedChild(string Key, string Title, string[] Suffixes, bool IsFile);
+
+    /// <summary>
+    /// Names of the shared items, then of the colleagues' OneDrives (webs of libraries). A OneDrive whose name another child has gets
+    /// "OneDrive" in brackets; colleagues of the same name get their OneDrive's URL segment.
+    /// </summary>
+    static string[] UniqueSharedNames(IReadOnlyList<SharedItem> items, IReadOnlyList<List<LibraryEntry>> oneDrives)
     {
         static string Owner(SharedItem item) => item.OwnerName ?? item.OwnerEmail ?? "unknown";
         var byAddress = items.GroupBy(i => SafeName(i.Name), StringComparer.OrdinalIgnoreCase)
@@ -306,8 +344,14 @@ public sealed class DriveNamespace
                 .Where(owners => owners.Select(i => i.OwnerEmail ?? "").Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1)
                 .SelectMany(owners => owners))
             .Select(i => i.Key).ToHashSet(StringComparer.Ordinal);
-        return UniqueNames(items, i => SafeName(i.Name), i => i.Key, i => [SafeName(byAddress.Contains(i.Key) ? i.OwnerEmail ?? Owner(i) : Owner(i))],
-            (item, name, suffix) => item.IsFolder || Path.GetExtension(name) is not { Length: > 1 } extension
+        List<SharedChild> children =
+        [
+            .. items.Select(i => new SharedChild(i.Key, SafeName(i.Name), [SafeName(byAddress.Contains(i.Key) ? i.OwnerEmail ?? Owner(i) : Owner(i))], !i.IsFolder)),
+            .. oneDrives.Select(web => new SharedChild($"onedrive|{web[0].WebUrl.ToLowerInvariant()}", SafeName(web[0].SiteTitle),
+                ["OneDrive", .. SiteSuffixes(web[0].WebUrl)], false)),
+        ];
+        return UniqueNames(children, c => c.Title, c => c.Key, c => c.Suffixes,
+            (child, name, suffix) => !child.IsFile || Path.GetExtension(name) is not { Length: > 1 } extension
                 ? $"{name} ({suffix})"
                 : $"{name[..^extension.Length]} ({suffix}){extension}");
     }

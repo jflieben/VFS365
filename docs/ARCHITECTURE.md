@@ -40,7 +40,9 @@ A Cloud Files API front end, if ever built, is another `Drive.*` project over th
 \\VFS365\<user>  (optionally a drive letter too)
   OneDrive\
   Shared with me\           items shared with the user (Graph search on SharedWithUsersOWSUSER): a folder is a mount rooted at its
-                            path in the owner's drive (DriveMount.BasePath, no change feed), a file a read-only one-file mount
+                            path in the owner's drive (DriveMount.BasePath, no change feed), a file a read-only one-file mount;
+                            and pinned colleagues' OneDrives, a folder named after the owner (the personal site's title) that is
+                            its library (a folder per library when it has several); shown without the search list too
   Sites\<site>\<library>\   what discovery finds plus pinned locations, Teams and channel sites included
 ```
 
@@ -161,7 +163,7 @@ A first start that can't reach Microsoft 365 (offline, sign-in not ready) waits 
 M365AutoLink's user-version method, proven in production:
 
 1. `GET /me/drive` gives the OneDrive URL; dropping `-my` from its host gives the tenant's SharePoint root. A user without a OneDrive (404, or a 400 or 403 naming the missing personal site or licence) gets the root from `GET /sites/root?$select=webUrl` instead and no OneDrive (`DiscoveryState.OneDrive` null): Scope All shows no OneDrive folder, Scope OneDrive an empty drive and a notice. Passing errors and a plain 403 stay errors. Every run asks `/me/drive` again, so a OneDrive that appears or goes restarts the agent like an account change.
-2. SharePoint Search, security-trimmed to the user: `GET <root>/_api/search/query?querytext='contentclass:STS_List_DocumentLibrary -Path:"https://<tenant>-my.sharepoint.com*"'&sortlist='docid:ascending'&trimduplicates=false&rowlimit=500&selectproperties='...'&Properties='EnableMultiGeoSearch:true'&ClientType='VFS365'`, paged in a stable order with `IndexDocId>` the last DocId until a page has fewer than 500 rows. Each page's DocIds must rise, not repeat and come from one geo; otherwise, or when a page has no DocId, search pages by row number (`DiscoveryResult.SearchNote` says so). Colleagues' OneDrives (`*/personal/*`, always excluded, also when policy sets its own `ExcludedSites`) are left out; multi-geo tenants get every geo. SharePoint-audience token.
+2. SharePoint Search, security-trimmed to the user: `GET <root>/_api/search/query?querytext='contentclass:STS_List_DocumentLibrary -Path:"https://<tenant>-my.sharepoint.com*"'&sortlist='docid:ascending'&trimduplicates=false&rowlimit=500&selectproperties='...'&Properties='EnableMultiGeoSearch:true'&ClientType='VFS365'`, paged in a stable order with `IndexDocId>` the last DocId until a page has fewer than 500 rows. Each page's DocIds must rise, not repeat and come from one geo; otherwise, or when a page has no DocId, search pages by row number (`DiscoveryResult.SearchNote` says so). OneDrives are left out whatever the site patterns say (`DiscoveryService.OneDriveReason`); a colleague's shows only when pinned; multi-geo tenants get every geo. SharePoint-audience token.
 3. Per site: include/exclude URL wildcards and site templates (policy), then `<web>/_api/site` for `WriteLocked` / `ReadOnly`; a 403 there (access to a library but not the site) counts as read/write.
 4. Per site, when 2 or more of its libraries need reading: `<web>/_api/web/lists?$filter=BaseType eq 1` answers all of them at once (and refreshes the others for free); a library missing from that answer, or a 403/404 on the web, falls back to `<web>/_api/lists/GetById('<listId>')`, retried on the site collection URL on 404. Skipped: `Hidden`, `BaseTemplate` other than 101, `IsCatalog`, `IsSystemList`, system libraries by internal name (`EntityTypeName`: `SiteAssets`, `Style Library`, `FormServerTemplates` and so on, the same in every site language), M365AutoLink's template feature IDs, `ExcludeFromOfflineClient` (admin opted the library out of offline clients). Never by title: titles are localized. `ForceCheckout` libraries show read-only.
 5. Library key `siteId|webId|listId`. The Graph drive is resolved lazily on first open (`/sites/{host},{siteId},{webId}/lists/{listId}/drive`) and cached.
@@ -179,9 +181,10 @@ Each run's skipped libraries (with the reason), errors and libraries it hid beca
 Pinned locations cover these within the tenant (other tenants are out of scope): URLs from policy `PinnedLocations` and `vfs365 pin <url>` (`%LOCALAPPDATA%\VFS365\pinned.json`).
 
 - The web is the longest path prefix that answers `_api/web`, never above `/sites/x`. Non-JSON answers count as "not a web": SharePoint returns a page for paths below a page.
-- A site URL adds its document libraries; a library, folder or view URL adds the list `GetList` finds at the longest prefix.
+- A site URL adds its document libraries; a library, folder or view URL adds the list `GetList` finds at the longest prefix. Browser links become paths first (`SharePointUrls.LocationPath`: sharing links, `?id=`, `RootFolder=`, pages).
+- A OneDrive link: the web is never above `/personal/x`; when the path names no list (a `/:f:/g/` sharing link's token), its libraries. A OneDrive's library has BaseTemplate 700, which the library rules take like 101. Search never shows a OneDrive (`DiscoveryService.OneDriveReason`: the query leaves out the home geo's, other geos' come back); `*/personal/*` was a forced `ExcludedSites` pattern before 1.0.0.
 - Site templates come with each search hit (`SiteTemplate`, the site collection's; no configuration number), so template rules cost no calls.
-- Pinned libraries pass the library rules but not the site patterns or templates, show under their site, reuse metadata for a week and keep their last result when a lookup fails.
+- Pinned libraries pass the library rules but not the site patterns or templates, show under their site (a colleague's OneDrive in Shared with me with Scope All), reuse metadata for a week and keep their last result when a lookup fails.
 
 ## Throttling
 

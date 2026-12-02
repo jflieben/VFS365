@@ -406,6 +406,70 @@ public sealed class SharedWithMeTests : IDisposable
         Assert.False(ns.ShowsShared);
     }
 
+    /// <summary>A pinned library of a colleague's personal site (OneDrive); the site's title is the owner's name.</summary>
+    static LibraryEntry OneDriveOf(string person, string account, string title = "Documents", string host = "x-my.sharepoint.com") =>
+        new($"od|{account}|{title}", "s", "w", $"l-{title}", $"https://{host}/personal/{account}", person, title, false, 1, $"b!{account}");
+
+    [Fact]
+    public async Task A_colleagues_onedrive_is_a_folder_named_after_them_in_shared_with_me()
+    {
+        var bob = OneDriveOf("Bob Jansen", "bob_x_com");
+        var engine = Create([Folder("Docs/Project")], libraries: [bob, Library("Documents", "b!team")]);
+
+        Assert.Equal(["Bob Jansen", "Project"], await NamesAsync(engine, Shared));
+        Assert.Equal(["Team"], await NamesAsync(engine, "\\Sites"));
+        Assert.Equal(Shared + "\\Bob Jansen", DriveNamespace.Build(Me, [bob], (_, _) => Task.FromResult("unused"), shared: []).VolumePathOfLibrary(bob.Key));
+        Assert.Equal("b!bob_x_com", await engine.DriveIdOfAsync((await engine.GetEntryAsync(Shared + "\\Bob Jansen", default))!, default));
+        api.Add("Notes.txt", content: "n");
+        Assert.Contains("Notes.txt", await NamesAsync(engine, Shared + "\\Bob Jansen"));
+    }
+
+    [Fact]
+    public async Task Colleagues_onedrives_show_without_the_shared_list_and_among_the_sites_with_scope_sharepoint()
+    {
+        var bob = OneDriveOf("Bob Jansen", "bob_x_com");
+        Assert.Equal(["OneDrive", "Shared with me", "Sites"], await NamesAsync(Create(null, libraries: [bob]), "\\"));
+        Assert.Equal(["Bob Jansen"], await NamesAsync(Create(null, libraries: [bob]), Shared));
+        Assert.Equal(["OneDrive", "Sites"], await NamesAsync(Create(null, libraries: [Library("Documents", "b!team")]), "\\"));
+
+        var sharePoint = Create([Folder("Docs/Project")], DriveScope.SharePoint, [bob]);
+        Assert.Equal(["Bob Jansen"], await NamesAsync(sharePoint, "\\"));
+        Assert.Equal(["Documents"], await NamesAsync(sharePoint, "\\Bob Jansen"));
+        Assert.DoesNotContain("Bob Jansen", await NamesAsync(Create([], DriveScope.OneDrive, [bob]), "\\"));
+    }
+
+    [Fact]
+    public async Task The_users_own_personal_site_stays_among_the_sites()
+    {
+        var own = new LibraryEntry("own", "s", "w", "l", "https://x-my.sharepoint.com/personal/u", "Me", "Documents", false, 1, "b!me");
+        var engine = Create([], libraries: [own]);
+        Assert.Empty(await NamesAsync(engine, Shared));
+        Assert.Equal(["Me"], await NamesAsync(engine, "\\Sites"));
+    }
+
+    [Fact]
+    public async Task Onedrive_names_clash_with_shared_items_and_namesakes_by_owner_onedrive_and_address()
+    {
+        var engine = Create([Folder("Docs/Bob Jansen")],
+            libraries: [OneDriveOf("Bob Jansen", "bob_x_com"), OneDriveOf("Ann Smith", "ann_x_com"), OneDriveOf("Ann Smith", "ann_smith_x_com", host: "xeur-my.sharepoint.com")]);
+
+        Assert.Equal(["Ann Smith (ann_smith_x_com)", "Ann Smith (ann_x_com)", "Bob Jansen (Alice)", "Bob Jansen (OneDrive)"], await NamesAsync(engine, Shared));
+        // The same names whatever the order
+        var reversed = DriveNamespace.Build(Me, [OneDriveOf("Ann Smith", "ann_smith_x_com", host: "xeur-my.sharepoint.com"), OneDriveOf("Ann Smith", "ann_x_com"),
+            OneDriveOf("Bob Jansen", "bob_x_com")], (_, _) => Task.FromResult("unused"), shared: [Folder("Docs/Bob Jansen")]);
+        Assert.Equal(Shared + "\\Ann Smith (ann_x_com)", reversed.VolumePathOfLibrary("od|ann_x_com|Documents"));
+        Assert.Equal(Shared + "\\Bob Jansen (OneDrive)", reversed.VolumePathOfLibrary("od|bob_x_com|Documents"));
+    }
+
+    [Fact]
+    public async Task A_colleagues_onedrive_with_several_libraries_has_a_folder_for_each()
+    {
+        var engine = Create([], libraries: [OneDriveOf("Bob Jansen", "bob_x_com"), OneDriveOf("Bob Jansen", "bob_x_com", "Archive")]);
+        Assert.Equal(["Bob Jansen"], await NamesAsync(engine, Shared));
+        Assert.Equal(["Archive", "Documents"], await NamesAsync(engine, Shared + "\\Bob Jansen"));
+        Assert.Equal(Shared + "\\Bob Jansen\\Archive", DriveNamespace.Build(Me, [OneDriveOf("Bob Jansen", "bob_x_com"), OneDriveOf("Bob Jansen", "bob_x_com", "Archive")],
+            (_, _) => Task.FromResult("unused")).VolumePathOfLibrary("od|bob_x_com|Archive"));    }
+
     public void Dispose()
     {
         try

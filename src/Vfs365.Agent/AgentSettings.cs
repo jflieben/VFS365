@@ -55,13 +55,8 @@ public sealed class AgentSettings
     /// <summary>Site URL patterns; null keeps the built-in defaults.</summary>
     public IReadOnlyList<string>? IncludedSites => List("IncludedSites");
 
-    /// <summary>Colleagues' OneDrives: hidden also when policy sets its own ExcludedSites (multi-geo OneDrives come back from search).</summary>
-    public const string PersonalSites = "*/personal/*";
-
-    /// <summary>Policy's list replaces the built-in one, with <see cref="PersonalSites"/> always in it; null keeps the built-in list.</summary>
-    public IReadOnlyList<string>? ExcludedSites => List("ExcludedSites") is { } excluded
-        ? excluded.Contains(PersonalSites, StringComparer.OrdinalIgnoreCase) ? excluded : [.. excluded, PersonalSites]
-        : null;
+    /// <summary>Policy's list replaces the built-in one; null keeps the built-in list.</summary>
+    public IReadOnlyList<string>? ExcludedSites => List("ExcludedSites");
 
     /// <summary>Site templates (GROUP, STS, SITEPAGEPUBLISHING, ...) to show or hide; none set: all.</summary>
     public IReadOnlyList<string> IncludedSiteTemplates => List("IncludedSiteTemplates") ?? [];

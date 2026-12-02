@@ -45,6 +45,37 @@ public class DiscoveryRulesTests
     }
 
     [Fact]
+    public void A_onedrives_library_is_a_standard_one_and_no_longer_a_kept_exclusion()
+    {
+        Assert.True(LibraryRules.Evaluate(List("Documenten", template: LibraryRules.OneDriveLibrary, internalName: "Documents")).Include);
+        Assert.False(LibraryRules.Evaluate(List(template: 109)).Include);
+        Assert.True(LibraryRules.NoLongerStatic("Not a standard document library (BaseTemplate 700)"));
+        Assert.False(LibraryRules.NoLongerStatic("Not a standard document library (BaseTemplate 109)"));
+    }
+
+    [Theory]
+    [InlineData("https://contoso-my.sharepoint.com/personal/bob_contoso_com/Documents/x.docx", "https://contoso-my.sharepoint.com/personal/bob_contoso_com")]
+    [InlineData("https://CONTOSOEUR-my.sharepoint.com/Personal/bob_contoso_com", "https://contosoeur-my.sharepoint.com/Personal/bob_contoso_com")]
+    [InlineData("https://contoso-my.sharepoint.com/", null)]
+    [InlineData("https://contoso-my.sharepoint.com/personal", null)]
+    [InlineData("https://contoso.sharepoint.com/personal/bob_contoso_com", null)]
+    [InlineData("https://contoso.sharepoint.com/portals/personal/bob", null)]
+    [InlineData("not a url", null)]
+    public void Personal_site_is_the_onedrive_a_url_lies_in(string url, string? expected)
+    {
+        Assert.Equal(expected, SharePointUrls.PersonalSite(url));
+    }
+
+    [Fact]
+    public void Same_personal_site_ignores_case_and_what_lies_below()
+    {
+        Assert.True(SharePointUrls.SamePersonalSite("https://contoso-my.sharepoint.com/personal/BOB_contoso_com/Documents",
+            "https://contoso-my.sharepoint.com/personal/bob_contoso_com"));
+        Assert.False(SharePointUrls.SamePersonalSite("https://contoso-my.sharepoint.com/personal/bob_contoso_com", "https://contoso-my.sharepoint.com/personal/bobby_contoso_com"));
+        Assert.False(SharePointUrls.SamePersonalSite("https://contoso-my.sharepoint.com/personal/bob_contoso_com", null));
+    }
+
+    [Fact]
     public void Checkout_library_is_shown_read_only()
     {
         var verdict = LibraryRules.Evaluate(List(forceCheckout: true));
@@ -90,7 +121,7 @@ public class DiscoveryRulesTests
     [Fact]
     public void Wiki_and_other_templates_are_excluded_for_good()
     {
-        Assert.True(LibraryRules.Evaluate(List(template: 700)).Static);
+        Assert.True(LibraryRules.Evaluate(List(template: 109)).Static);
         Assert.True(LibraryRules.Evaluate(List(feature: "{00BFEA71-C796-4402-9F2F-0EB9A6E71B18}")).Static);
     }
 

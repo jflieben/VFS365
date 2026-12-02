@@ -5,10 +5,10 @@ public sealed record DiscoveryOptions
     /// <summary>Web URL patterns to show. Exclusions win.</summary>
     public IReadOnlyList<string> IncludedSites { get; init; } = ["*/sites/*", "*/teams/*"];
 
-    /// <summary>M365AutoLink's defaults.</summary>
+    /// <summary>M365AutoLink's defaults, without its */personal/*: OneDrives never show from search (DiscoveryService.OneDriveReason), and pins show.</summary>
     public IReadOnlyList<string> ExcludedSites { get; init; } =
     [
-        "*/groupforanswersinvivaengagedonotdelete*", "*/sites/Streamvideo*", "*/portals/personal/*", "*/sites/AllCompany*", "*/personal/*",
+        "*/groupforanswersinvivaengagedonotdelete*", "*/sites/Streamvideo*", "*/portals/personal/*", "*/sites/AllCompany*",
         "*/contentstorage/*", "*/sites/contentTypeHub*", "*/sites/pwa", "*/sites/AppCatalog*",
     ];
 

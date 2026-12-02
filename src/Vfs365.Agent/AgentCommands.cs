@@ -125,7 +125,7 @@ public static class AgentCommands
         {
             if (args.Length < 2 || UserPins.Parse(args[1]) is not { } location)
             {
-                error.WriteLine("Usage: vfs365 pin <https URL of a SharePoint site or library>");
+                error.WriteLine("Usage: vfs365 pin <https URL of a SharePoint site or library, or of a colleague's OneDrive>");
                 return 2;
             }
             var changed = command == "pin" ? UserPins.Add(location.ToString()) : UserPins.Remove(location.ToString());

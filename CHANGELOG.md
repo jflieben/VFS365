@@ -7,6 +7,9 @@
 - WinFsp 2025 replaced with WinFsp 2026. Fixes two vulnerabilities in WinFsp's driver (CVE-2026-3006, CVE-2026-7162) and several more, and deadlocks with renames and with cached writes under memory pressure.
 - Fixed: PowerShell scripts and .NET programs that go through deep folder trees (`Get-ChildItem -Recurse`, `AllDirectories`) no longer fail halfway with "The network path was not found".
 - Admins: VFS365 now needs WinFsp 2.2 or later. The setup takes care of it.
+- A colleague's OneDrive can be added: "Add a library by link" (or `vfs365 pin`). VFS365 shows it in Shared with me as a folder named after them
+- Fixed: OneDrive browser links (`onedrive.aspx?id=...`, `/my?id=...`) and OneDrive sharing links now work with "Add a library by link" and `PinnedLocations`.
+- Admins: `*/personal/*` is no longer in the built-in `ExcludedSites` list. OneDrives still never come from auto detection; a colleague's shows only when the user or `PinnedLocations` adds it.
 
 ## 0.9.2
 

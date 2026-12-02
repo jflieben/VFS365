@@ -199,6 +199,41 @@ public sealed class LocationExplainerTests
     }
 
     [Fact]
+    public void A_colleagues_onedrive_shows_in_shared_with_me_once_added_by_link()
+    {
+        const string bob = "https://contoso-my.sharepoint.com/personal/bob_contoso_com";
+        var unpinned = Text(Why($"{bob}/Documents/x.docx", Context(DriveScope.All)));
+        Assert.Contains($"Add it by link (Add a library by link in the VFS365 menu, or 'vfs365 pin {bob}') and it shows in Shared with me", unpinned);
+        Assert.DoesNotContain("Excluded:", unpinned);
+        Assert.Contains("which shows only your own", Text(Why($"{bob}/Documents", Context(DriveScope.OneDrive))));
+
+        var library = new LibraryEntry(LibraryKey.Of("30000000-0000-0000-0000-000000000001", "30000000-0000-0000-0000-000000000002", "30000000-0000-0000-0000-000000000003"),
+            "s", "w", "30000000-0000-0000-0000-000000000003", bob, "Bob Jansen", "Documents", false, 4, InternalName: "Documents");
+        WhyContext Pinned(DriveScope scope) => Context(scope, userPins: [$"{bob}/Documents"]) with
+        {
+            State = State() with { Libraries = [.. State().Libraries, library], Pinned = new Dictionary<string, IReadOnlyList<string>> { [$"{bob}/Documents"] = [library.Key] } },
+        };
+        var all = Why($"{bob}/_layouts/15/onedrive.aspx?id=%2Fpersonal%2Fbob_contoso_com%2FDocuments%2FProject", Pinned(DriveScope.All));
+        Assert.True(all.Shown);
+        Assert.Contains(@"Shown:      Bob Jansen / Documents at M:\Shared with me\Bob Jansen", Text(all));
+        Assert.Contains("Pinned:     by you ('vfs365 pin')", Text(all));
+        Assert.Contains(@"at M:\Bob Jansen\Documents", Text(Why($"{bob}/Documents", Pinned(DriveScope.SharePoint))));
+    }
+
+    [Fact]
+    public async Task Check_of_a_onedrive_skips_search()
+    {
+        var location = new PinnedLocation("https://contoso-my.sharepoint.com/personal/bob_contoso_com", "site", "web", "Bob Jansen", new SiteMetadata(false, false),
+            [new PinnedLibrary("l", new ListMetadata("Documenten", false, LibraryRules.OneDriveLibrary, false, false, null, false, false, 3))]);
+        var searched = false;
+        var lines = string.Join("\n", await LocationExplainer.CheckAsync("https://contoso-my.sharepoint.com/personal/bob_contoso_com/Documents",
+            (_, _) => Task.FromResult<PinnedLocation?>(location), (_, _) => { searched = true; return Task.FromResult<IReadOnlyList<DiscoveredLibrary>>([]); }, default));
+        Assert.Contains("Documenten: shows", lines);
+        Assert.Contains("not used for a OneDrive", lines);
+        Assert.False(searched);
+    }
+
+    [Fact]
     public void Other_tenants_teams_links_and_onedrive_scope_are_explained()
     {
         Assert.Contains("fabrikam.sharepoint.com is not your organisation's SharePoint (contoso.sharepoint.com)", Text(Why("https://fabrikam.sharepoint.com/sites/x")));
@@ -246,6 +281,11 @@ public sealed class LocationExplainerTests
     [InlineData(Root + "/sites/Finance/Shared%20Documents/Forms/AllItems.aspx?id=%2Fsites%2FFinance%2FShared%20Documents%2FQ3", "/sites/Finance/Shared Documents/Q3")]
     [InlineData(Root + "/sites/Finance/Lib/Forms/AllItems.aspx?RootFolder=%2Fsites%2FFinance%2FLib%2FA", "/sites/Finance/Lib/A")]
     [InlineData(Root + "/", "")]
+    [InlineData("https://contoso-my.sharepoint.com/personal/bob_contoso_com/_layouts/15/onedrive.aspx?id=%2Fpersonal%2Fbob_contoso_com%2FDocuments%2FProject",
+        "/personal/bob_contoso_com/Documents/Project")]
+    [InlineData("https://contoso-my.sharepoint.com/my?id=%2Fpersonal%2Fbob_contoso_com%2FDocuments%2FProject&view=0", "/personal/bob_contoso_com/Documents/Project")]
+    [InlineData("https://contoso-my.sharepoint.com/:f:/g/personal/bob_contoso_com/EqToken123?e=abc", "/personal/bob_contoso_com/EqToken123")]
+    [InlineData("https://contoso-my.sharepoint.com/:w:/r/personal/bob_contoso_com/Documents/Plan.docx?d=1", "/personal/bob_contoso_com/Documents/Plan.docx")]
     public void Browser_links_become_sharepoint_paths(string link, string path) => Assert.Equal(path, LocationExplainer.SharePointPath(new Uri(link)));
 
     static PinnedLocation Location(params PinnedLibrary[] libraries) =>

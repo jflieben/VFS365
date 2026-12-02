@@ -211,7 +211,7 @@ public sealed class SmallWindowTests
         await fixture.Actions().AddLibraryAsync(default);
 
         Assert.Equal(["https://contoso.sharepoint.com/sites/Sales"], fixture.Pins);
-        Assert.Equal("Add a library by link|Address of a SharePoint site or library:|Add", fixture.Asked[0]);
+        Assert.Equal("Add a library by link|Address of a SharePoint site or library, or of a colleague's OneDrive:|Add", fixture.Asked[0]);
         var told = Assert.Single(fixture.Told);
         Assert.False(told.Problem);
         Assert.Contains("https://contoso.sharepoint.com/sites/Sales", told.Text);
