@@ -101,9 +101,9 @@
       "vfs365.agent": {
         "type": "Project",
         "dependencies": {
-          "Vfs365.Core": "[1.0.0, )",
-          "Vfs365.Drive.WinFsp": "[1.0.0, )",
-          "Vfs365.Graph": "[1.0.0, )"
+          "Vfs365.Core": "[1.0.1, )",
+          "Vfs365.Drive.WinFsp": "[1.0.1, )",
+          "Vfs365.Graph": "[1.0.1, )"
         }
       },
       "vfs365.core": {
@@ -112,14 +112,14 @@
       "vfs365.drive.winfsp": {
         "type": "Project",
         "dependencies": {
-          "Vfs365.Core": "[1.0.0, )",
+          "Vfs365.Core": "[1.0.1, )",
           "winfsp.net": "[2.2.26323, )"
         }
       },
       "vfs365.graph": {
         "type": "Project",
         "dependencies": {
-          "Vfs365.Core": "[1.0.0, )"
+          "Vfs365.Core": "[1.0.1, )"
         }
       },
       "winfsp.net": {

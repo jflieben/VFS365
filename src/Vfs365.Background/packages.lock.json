@@ -2,12 +2,6 @@
   "version": 2,
   "dependencies": {
     "net10.0-windows7.0": {
-      "Microsoft.Win32.SystemEvents": {
-        "type": "Direct",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "V0QFnRdBLVD0idD1Fq88jypOfAjkZEeoAlrAiszlexiUddE2yylYZqQaLjZt1J1/AaggKuTY1We6IaLxiK654Q=="
-      },
       "System.IO.FileSystem.AccessControl": {
         "type": "Transitive",
         "resolved": "5.0.0",
@@ -16,9 +10,9 @@
       "vfs365.agent": {
         "type": "Project",
         "dependencies": {
-          "Vfs365.Core": "[1.0.0, )",
-          "Vfs365.Drive.WinFsp": "[1.0.0, )",
-          "Vfs365.Graph": "[1.0.0, )"
+          "Vfs365.Core": "[1.0.1, )",
+          "Vfs365.Drive.WinFsp": "[1.0.1, )",
+          "Vfs365.Graph": "[1.0.1, )"
         }
       },
       "vfs365.core": {
@@ -27,14 +21,14 @@
       "vfs365.drive.winfsp": {
         "type": "Project",
         "dependencies": {
-          "Vfs365.Core": "[1.0.0, )",
+          "Vfs365.Core": "[1.0.1, )",
           "winfsp.net": "[2.2.26323, )"
         }
       },
       "vfs365.graph": {
         "type": "Project",
         "dependencies": {
-          "Vfs365.Core": "[1.0.0, )"
+          "Vfs365.Core": "[1.0.1, )"
         }
       },
       "winfsp.net": {
@@ -48,12 +42,6 @@
       }
     },
     "net10.0-windows7.0/win-arm64": {
-      "Microsoft.Win32.SystemEvents": {
-        "type": "Direct",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "V0QFnRdBLVD0idD1Fq88jypOfAjkZEeoAlrAiszlexiUddE2yylYZqQaLjZt1J1/AaggKuTY1We6IaLxiK654Q=="
-      },
       "System.IO.FileSystem.AccessControl": {
         "type": "Transitive",
         "resolved": "5.0.0",
@@ -61,12 +49,6 @@
       }
     },
     "net10.0-windows7.0/win-x64": {
-      "Microsoft.Win32.SystemEvents": {
-        "type": "Direct",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "V0QFnRdBLVD0idD1Fq88jypOfAjkZEeoAlrAiszlexiUddE2yylYZqQaLjZt1J1/AaggKuTY1We6IaLxiK654Q=="
-      },
       "System.IO.FileSystem.AccessControl": {
         "type": "Transitive",
         "resolved": "5.0.0",

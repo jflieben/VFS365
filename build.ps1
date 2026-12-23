@@ -100,6 +100,25 @@ function Invoke-Dotnet([String[]]$arguments){
     if($LASTEXITCODE -ne 0){ Throw "dotnet $($arguments[0]) failed ($LASTEXITCODE)" }
 }
 
+#Both programs are published into one folder: throws when a library one of them asks for is missing there or older than it needs
+#(that program then doesn't start)
+function Assert-Libraries([String]$folder){
+    $problems = foreach($deps in Get-ChildItem -LiteralPath $folder -Filter '*.deps.json'){
+        $json = Get-Content -LiteralPath $deps.FullName -Raw | ConvertFrom-Json -AsHashtable
+        foreach($library in $json.targets[$json.runtimeTarget.name].Values){
+            if(-not $library.runtime){ continue }
+            foreach($entry in $library.runtime.GetEnumerator()){
+                $file = Join-Path $folder (Split-Path $entry.Key -Leaf)
+                if(-not (Test-Path -LiteralPath $file)){ "$($deps.Name): $($entry.Key) is missing"; continue }
+                if(-not $entry.Value.assemblyVersion){ continue }
+                $found = [Reflection.AssemblyName]::GetAssemblyName($file).Version
+                if($found -lt [Version]$entry.Value.assemblyVersion){ "$($deps.Name): needs $(Split-Path $file -Leaf) $($entry.Value.assemblyVersion), the folder has $found" }
+            }
+        }
+    }
+    if($problems){ Throw "$folder is incomplete:`n$($problems -join "`n")" }
+}
+
 function Get-Zig(){
     if($env:VFS365_ZIG){ return $env:VFS365_ZIG }
     $hostArch = if([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64'){ 'aarch64' }else{ 'x86_64' }
@@ -366,6 +385,7 @@ if($Task -eq 'release'){
             foreach($project in 'src\Vfs365.Cli\Vfs365.Cli.csproj', 'src\Vfs365.Background\Vfs365.Background.csproj'){
                 Invoke-Dotnet @('publish', (Join-Path $PSScriptRoot $project), '-c', 'Release', '-r', "win-$arch", '--self-contained', "-p:Version=$version", '-o', $publish[$arch], '--nologo', '-v', 'q')
             }
+            Assert-Libraries $publish[$arch]
             foreach($file in 'LICENSE', 'THIRD-PARTY-NOTICES.md'){ Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $publish[$arch] }
         }
         if($BuildOnly){
