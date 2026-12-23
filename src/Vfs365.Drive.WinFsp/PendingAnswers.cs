@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Vfs365.Drive.WinFsp;
 
 /// <summary>
@@ -22,11 +24,12 @@ sealed class PendingAnswers(Func<Exception, int> status, Action<string>? log)
     /// <summary>
     /// When <paramref name="result"/> completes, <paramref name="fill"/> makes it the answer (copying into WinFsp's buffer, which
     /// happens only here) and <paramref name="send"/> sends it. A result or fill that throws is answered with its error and no bytes.
-    /// Never throws.
+    /// <paramref name="took"/> gets how long the result was waited for. Never throws.
     /// </summary>
     public async Task AnswerAsync(string what, ValueTask<(int Status, uint Bytes)> result, Func<(int Status, uint Bytes), (int Status, uint Bytes)> fill,
-        Action<int, uint> send)
+        Action<int, uint> send, Action<TimeSpan>? took = null)
     {
+        var started = Stopwatch.GetTimestamp();
         (int Status, uint Bytes) answer = default;
         Exception? failure = null;
         try
@@ -37,6 +40,7 @@ sealed class PendingAnswers(Func<Exception, int> status, Action<string>? log)
         {
             failure = e;
         }
+        var waited = Stopwatch.GetElapsedTime(started);
         answering.EnterReadLock();
         try
         {
@@ -61,6 +65,7 @@ sealed class PendingAnswers(Func<Exception, int> status, Action<string>? log)
                 answer = (status(failure), 0);
             }
             send(answer.Status, answer.Bytes);
+            took?.Invoke(waited);
         }
         catch (Exception e)
         {

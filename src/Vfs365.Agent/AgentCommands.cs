@@ -62,6 +62,10 @@ public static class AgentCommands
     static readonly TimeSpan SharedListedAge = TimeSpan.FromMinutes(5);
     static volatile ManualResetEventSlim? finished;
     static volatile Action<bool>? powerChanged;
+    static volatile Action<bool>? lockChanged;
+
+    /// <summary>An unlock after at least this long has the libraries used last read for changes.</summary>
+    static readonly TimeSpan LongLock = TimeSpan.FromMinutes(10);
 
     /// <summary>
     /// The session ends (logoff or shutdown that wasn't cancelled): drop the navigation pane entry right away, stop the mount, and wait up
@@ -82,6 +86,9 @@ public static class AgentCommands
 
     /// <summary>The PC goes to sleep (false) or resumes (true), from vfs365-agent.exe.</summary>
     public static void PowerChanged(bool resumed) => powerChanged?.Invoke(resumed);
+
+    /// <summary>The session is locked (true) or unlocked (false), from vfs365-agent.exe.</summary>
+    public static void LockChanged(bool locked) => lockChanged?.Invoke(locked);
 
     public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, bool timestamps = false, bool tray = false)
     {
@@ -879,6 +886,29 @@ public static class AgentCommands
                 await Task.Delay(1000);
             }
             using var stopEvent = stop;
+            // Before anything in the data folder is used (status.json, the cache, unsaved changes). The layout stays as it is while this
+            // waits: redirected folders are the running agent's
+            DataFolderLock? held;
+            for (var told = false; (held = DataFolderLock.TryTake(DiscoveryStore.DataDirectory)) is null; told = true)
+            {
+                if (!background)
+                {
+                    error.WriteLine("VFS365 already runs for this user in another session; run 'vfs365 unmount' there first.");
+                    return 1;
+                }
+                if (!told)
+                {
+                    say("Waiting:    VFS365 already runs for this user in another session, with the same profile; it starts here once that one has stopped");
+                    tray?.SetStatus(UiText.Get("Status.NotStarted", UiText.Get("Start.Mounted")), TrayState.Waiting);
+                }
+                layoutRestored = true;
+                if (!await PauseAsync(TimeSpan.FromSeconds(30)))
+                {
+                    return 0;
+                }
+            }
+            layoutRestored = false;
+            using var dataFolder = held;
             var agentStatus = status = new StatusFile(StatusFile.DefaultPath, AgentStatus.ForThisProcess(DateTimeOffset.UtcNow));
             log = agentStatus.Tap(log); // "error: " lines become the status's last error
             Console.CancelKeyPress += (_, e) =>
@@ -1131,6 +1161,14 @@ public static class AgentCommands
             {
                 say($"Recovered:  {recovered} unsaved file(s) from an earlier run, uploading");
                 AgentEvents.Write(AgentEvent.Recovered, $"{recovered} unsaved file(s) from an earlier run are being uploaded");
+            }
+            if (engine.Unrecovered.Count > 0)
+            {
+                var kept = $"{engine.Unrecovered.Count} unsaved file(s) from an earlier run could not be read back; their content is kept in {Path.Combine(DiscoveryStore.DataDirectory, "staging")}";
+                say($"Warning:    {kept}: {string.Join(", ", engine.Unrecovered.Select(Path.GetFileName))}");
+                monitoring?.Error("recovery", kept);
+                AgentEvents.Write(AgentEvent.Unrecovered, kept);
+                tray?.Notify(UiText.Get("Unrecovered.Title"), UiText.Get("Unrecovered.Text", engine.Unrecovered.Count));
             }
             if (snapshots is not null)
             {
@@ -1887,6 +1925,50 @@ public static class AgentCommands
                     }
                 }
 
+                static async Task NetworkThereAsync()
+                {
+                    for (var i = 0; i < 30 && !NetworkInterface.GetIsNetworkAvailable(); i++)
+                    {
+                        await Task.Delay(1000);
+                    }
+                }
+
+                // Unlocked after a while: Explorer and apps are about to ask for files in the libraries used last, and opening one waits
+                // for the changes since. Modern Standby sends no sleep and resume, so this also covers a PC that slept that way
+                long lockedAt = 0;
+                lockChanged = locked =>
+                {
+                    if (locked)
+                    {
+                        Volatile.Write(ref lockedAt, DateTime.UtcNow.Ticks);
+                        return;
+                    }
+                    var since = Interlocked.Exchange(ref lockedAt, 0);
+                    var away = TimeSpan.FromTicks(DateTime.UtcNow.Ticks - since);
+                    if (since == 0 || away < LongLock)
+                    {
+                        return;
+                    }
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            var watch = Stopwatch.StartNew();
+                            await NetworkThereAsync();
+                            if (engine.CannotReach)
+                            {
+                                engine.NetworkRestored();
+                            }
+                            var read = await engine.CatchUpAfterIdleAsync();
+                            say($"Unlocked:   after {away.TotalMinutes:0} min; {read} librar{(read == 1 ? "y" : "ies")} read for changes in {watch.Elapsed.TotalSeconds:0.0} s");
+                        }
+                        catch (Exception e) when (e is not OutOfMemoryException)
+                        {
+                            log($"after unlock: {e.Message}");
+                        }
+                    });
+                };
+
                 // Sleep and resume: changes made meanwhile are read as soon as the network is back
                 powerChanged = resumed =>
                 {
@@ -1899,10 +1981,7 @@ public static class AgentCommands
                     {
                         try
                         {
-                            for (var i = 0; i < 30 && !NetworkInterface.GetIsNetworkAvailable(); i++)
-                            {
-                                await Task.Delay(1000);
-                            }
+                            await NetworkThereAsync();
                             engine.NetworkRestored();
                             push.Sync();
                             await engine.PollActiveAsync();
@@ -2141,7 +2220,7 @@ public static class AgentCommands
 
                 stop.WaitOne();
                 alive?.Stopping(); // the last uploads may take long
-                powerChanged = null;
+                powerChanged = lockChanged = null;
                 layoutSoon = null;
                 accountSwitchedNow = null;
                 // Layout work and the scheduler stop first: a run going on stops at its next step, and nothing redirects a folder or
@@ -2224,7 +2303,7 @@ public static class AgentCommands
         {
             NetworkChange.NetworkAvailabilityChanged -= NetworkChanged;
             NetworkChange.NetworkAddressChanged -= AddressChanged;
-            powerChanged = null;
+            powerChanged = lockChanged = null;
             layoutSoon = null;
             layoutCancel.Cancel();
             tray?.Dispose();

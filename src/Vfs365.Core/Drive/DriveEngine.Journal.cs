@@ -158,6 +158,14 @@ public sealed partial class DriveEngine
         }
     }
 
+    /// <summary>
+    /// Staged content whose journal <see cref="Recover"/> could not read, so where it belongs isn't known. The files stay in the staging
+    /// folder: they may be the only copy of someone's work.
+    /// </summary>
+    public IReadOnlyList<string> Unrecovered => unrecovered;
+
+    readonly List<string> unrecovered = [];
+
     /// <summary>Re-queues changes an earlier run could not upload and removes leftover staging files. Call once before mounting.</summary>
     public int Recover()
     {
@@ -169,9 +177,15 @@ public sealed partial class DriveEngine
         foreach (var journal in Directory.EnumerateFiles(options.StagingDirectory, "*.staging.json"))
         {
             var staging = journal[..^".json".Length];
+            if (!File.Exists(staging))
+            {
+                TryDelete(journal);
+                continue;
+            }
+            var problem = "it names no file";
             try
             {
-                if (JsonSerializer.Deserialize<JournalRecord>(File.ReadAllText(journal)) is { } record && File.Exists(staging))
+                if (JsonSerializer.Deserialize<JournalRecord>(File.ReadAllText(journal)) is { DriveId: not null, DrivePath.Length: > 0 } record)
                 {
                     var flushed = record.Flushed ?? true;
                     var pending = new PendingFile(record.DriveId, record.DrivePath, staging, record.Base, record.Modified)
@@ -196,13 +210,26 @@ public sealed partial class DriveEngine
                     continue;
                 }
             }
-            catch (JsonException)
+            catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
             {
+                problem = e.Message;
+                if (e is not JsonException)
+                {
+                    unrecovered.Add(staging); // held by another program (a virus scanner): the next start reads it
+                    Log($"error: the record of unsaved content {staging} could not be opened ({problem}); it is kept for the next start");
+                    continue;
+                }
             }
-            TryDelete(journal);
+            if (new FileInfo(staging).Length == 0)
+            {
+                TryDelete(journal);
+                continue;
+            }
+            unrecovered.Add(staging);
+            Log($"error: the record of unsaved content {staging} is damaged ({problem}), so its place in Microsoft 365 isn't known; the content is kept there");
         }
 
-        var kept = overlay.Values.OfType<PendingFile>().Select(p => p.StagingPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var kept = overlay.Values.OfType<PendingFile>().Select(p => p.StagingPath).Concat(unrecovered).ToHashSet(StringComparer.OrdinalIgnoreCase);
         bool Kept(string file) => kept.Contains(file) || (file.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && kept.Contains(file[..^5]));
         foreach (var leftover in Directory.EnumerateFiles(options.StagingDirectory).Where(file => !Kept(file)))
         {

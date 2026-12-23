@@ -343,6 +343,127 @@ public sealed class UploadRecoveryTests(ITestOutputHelper output) : IDisposable
     }
 
     [Fact]
+    public async Task Uploads_waiting_for_the_network_go_soon_after_it_is_back()
+    {
+        var engine = await ListedAsync(true);
+        api.FailUpload = _ => Offline;
+        await WriteNewAsync(engine, "notes.txt", "written on the train");
+        for (var i = 0; i < 8; i++)
+        {
+            await DueAsync(engine, TimeSpan.FromMinutes(16)); // the wait has grown to 15 minutes
+        }
+        api.FailUpload = null;
+        var tries = api.Uploads.Count;
+        await DueAsync(engine, TimeSpan.FromSeconds(31));
+        Assert.Equal(tries, api.Uploads.Count); // nobody said the network is back
+
+        engine.NetworkRestored(); // within 30 s at random
+        await DueAsync(engine, TimeSpan.FromSeconds(31));
+
+        Assert.Equal("written on the train", api.ContentOf("notes.txt"));
+        Assert.Empty(engine.Unsaved());
+    }
+
+    [Fact]
+    public async Task Without_room_in_Microsoft_365_an_upload_is_tried_once_an_hour()
+    {
+        var engine = await ListedAsync(true);
+        api.FailUpload = _ => new RemoteException(RemoteError.StorageFull, "507 InsufficientStorage from https://x/y: quotaLimitReached");
+        var tries = 0;
+        var fail = api.FailUpload;
+        api.FailUpload = target => { Interlocked.Increment(ref tries); return fail(target); };
+        await WriteNewAsync(engine, "big.zip", "content");
+        Assert.Equal(1, tries);
+
+        await DueAsync(engine, TimeSpan.FromMinutes(20));
+        await DueAsync(engine, TimeSpan.FromMinutes(20));
+        Assert.Equal(1, tries);
+        Assert.Single(engine.Unsaved());
+        Assert.Equal(1, engine.WaitingToUpload());
+
+        await DueAsync(engine, TimeSpan.FromMinutes(21));
+        Assert.Equal(2, tries);
+
+        api.FailUpload = null; // someone made room
+        await DueAsync(engine, TimeSpan.FromMinutes(61));
+        Assert.Equal("content", api.ContentOf("big.zip"));
+    }
+
+    [Fact]
+    public async Task A_file_larger_than_SharePoint_takes_waits_for_the_user_instead_of_being_sent_again()
+    {
+        var engine = await ListedAsync(true);
+        var tries = 0;
+        api.FailUpload = _ =>
+        {
+            Interlocked.Increment(ref tries);
+            return new RemoteException(RemoteError.Other, "413 RequestEntityTooLarge from https://x/y: maxFileSizeExceeded");
+        };
+        await WriteNewAsync(engine, "huge.vhdx", "content");
+
+        await DueAsync(engine, TimeSpan.FromHours(2));
+        await DueAsync(engine, TimeSpan.FromHours(2));
+
+        Assert.Equal(1, tries);
+        Assert.Single(engine.Unsaved());
+        Assert.Equal(0, engine.WaitingToUpload());
+    }
+
+    [Theory]
+    [InlineData("{\"DriveId\":\"b!me\",\"DrivePa")] // cut off by a power loss
+    [InlineData("")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    public async Task Unsaved_content_whose_record_is_damaged_is_kept(string journal)
+    {
+        var staging = Path.Combine(directory, "staging");
+        Directory.CreateDirectory(staging);
+        var content = Path.Combine(staging, "0123.staging");
+        File.WriteAllText(content, "a day of work");
+        File.WriteAllText(content + ".json", journal);
+        File.WriteAllText(Path.Combine(staging, "4567.staging"), "");
+        File.WriteAllText(Path.Combine(staging, "4567.staging.json"), journal); // nothing written yet: nothing to keep
+        File.WriteAllText(Path.Combine(staging, "89ab.staging.json"), journal); // its content is gone
+
+        for (var start = 0; start < 2; start++)
+        {
+            var engine = Create(background: true);
+            Assert.Equal(0, engine.Recover());
+            await engine.ProcessDueAsync(false, default);
+
+            Assert.Equal([content], engine.Unrecovered);
+            Assert.Equal("a day of work", File.ReadAllText(content));
+            Assert.Equal([content, content + ".json"], Directory.GetFiles(staging).Order(StringComparer.Ordinal));
+        }
+        Assert.Empty(api.Uploads);
+        Assert.Contains(log, l => l.StartsWith("error: the record of unsaved content", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Unsaved_content_whose_record_another_program_holds_uploads_at_the_next_start()
+    {
+        var engine = await ListedAsync(true);
+        api.FailUpload = _ => Offline;
+        await WriteNewAsync(engine, "notes.txt", "offline work");
+        var journal = Assert.Single(Directory.GetFiles(Path.Combine(directory, "staging"), "*.json"));
+
+        using (new FileStream(journal, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var held = Create(background: true);
+            Assert.Equal(0, held.Recover());
+            Assert.Single(held.Unrecovered);
+        }
+
+        api.FailUpload = null;
+        var restarted = Create(background: true);
+        Assert.Equal(1, restarted.Recover());
+        Assert.Empty(restarted.Unrecovered);
+        await restarted.ProcessDueAsync(false, default);
+        await restarted.WaitForUploadsAsync();
+        Assert.Equal("offline work", api.ContentOf("notes.txt"));
+    }
+
+    [Fact]
     public void Notices_say_where_a_copy_went_and_that_a_refused_file_waits_for_the_user()
     {
         var english = CultureInfo.GetCultureInfo("en-US");

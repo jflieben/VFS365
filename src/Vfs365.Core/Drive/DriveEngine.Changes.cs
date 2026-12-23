@@ -449,13 +449,31 @@ public sealed partial class DriveEngine
     public IReadOnlyList<string> PushDrives() =>
         feeds.Where(f => Now - f.Value.LastUsed < options.ActiveWindow && !f.Value.Broken && !ns.MountsOnlyBelowRoot(f.Key)).Select(f => f.Key).ToList();
 
+    /// <summary>Someone is back at the PC: at most this many drives are read (<see cref="CatchUpAfterIdleAsync"/>), used within ReturnWindow.</summary>
+    const int ReturnReads = 3;
+    static readonly TimeSpan ReturnWindow = TimeSpan.FromDays(4);
+
     /// <summary>
-    /// The network is back: feeds backing off after failures are read again soon, each 0 to 30 s from now at random, and lookups ask
-    /// Microsoft 365 again at once.
+    /// Someone is back at the PC (it was unlocked). The changes of the drives used last are read now, before Explorer and apps ask for
+    /// their files and wait for it: only drives not read for so long that lookups wouldn't trust their listings (TrustedCatchUp).
+    /// Returns how many were read.
+    /// </summary>
+    public async Task<int> CatchUpAfterIdleAsync()
+    {
+        var due = feeds.Where(f => f.Value.DeltaLink is not null && Now - f.Value.LastUsed < ReturnWindow && Now - f.Value.LastRead >= TrustedCatchUp)
+            .OrderByDescending(f => f.Value.LastUsed).Take(ReturnReads).Select(f => f.Key).ToList();
+        await Task.WhenAll(due.Select(PollAsync));
+        return due.Count;
+    }
+
+    /// <summary>
+    /// The network is back: feeds backing off after failures are read again soon, each 0 to 30 s from now at random, waiting uploads are
+    /// tried again within that time too, and lookups ask Microsoft 365 again at once.
     /// </summary>
     public void NetworkRestored()
     {
         unreachable.Clear();
+        Volatile.Write(ref retryUploadsAt, (Now + NetworkJitter * options.Random()).UtcTicks);
         foreach (var feed in feeds.Values)
         {
             lock (feed)

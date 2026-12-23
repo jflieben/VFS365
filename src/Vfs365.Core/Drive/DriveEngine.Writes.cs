@@ -1263,6 +1263,8 @@ public sealed partial class DriveEngine
                     saved.TryRemove(old, out _);
                 }
             }
+            var retryAt = Volatile.Read(ref retryUploadsAt);
+            var retryWaiting = retryAt != 0 && Now.UtcTicks >= retryAt && Interlocked.CompareExchange(ref retryUploadsAt, 0, retryAt) == retryAt;
             foreach (var local in overlay.Values.ToList())
             {
                 if (!all)
@@ -1280,7 +1282,7 @@ public sealed partial class DriveEngine
                 }
                 try
                 {
-                    ProcessOne(local, all);
+                    ProcessOne(local, all, retryWaiting);
                 }
                 catch (Exception e)
                 {
@@ -1299,7 +1301,8 @@ public sealed partial class DriveEngine
     }
 
     /// <summary>One item of <see cref="ProcessDueAsync"/>, with the write gate held.</summary>
-    void ProcessOne(LocalState local, bool all)
+    /// <param name="retryWaiting">Uploads waiting for their next try don't wait any longer: the network came back.</param>
+    void ProcessOne(LocalState local, bool all, bool retryWaiting = false)
     {
         switch (local)
         {
@@ -1332,7 +1335,7 @@ public sealed partial class DriveEngine
                 }
                 if (pending.RetryAt is { } retryAt)
                 {
-                    if (all || retryAt <= Now || FolderGoneHere(pending))
+                    if (all || retryWaiting || retryAt <= Now || FolderGoneHere(pending))
                     {
                         pending.RetryAt = null;
                         pending.Queued = true;
@@ -2001,8 +2004,13 @@ public sealed partial class DriveEngine
             }
             else
             {
-                pending.RetryAt = Now + RetryDelay(++pending.Failures);
-                Log($"upload of {pending.DrivePath} failed, retrying in {RetryDelay(pending.Failures).TotalMinutes:0.#} min: {Short(cause)}");
+                var delay = RetryDelay(++pending.Failures);
+                if (cause is RemoteException { Error: RemoteError.StorageFull } && delay < StorageFullRetry)
+                {
+                    delay = StorageFullRetry;
+                }
+                pending.RetryAt = Now + delay;
+                Log($"upload of {pending.DrivePath} failed, retrying in {delay.TotalMinutes:0.#} min: {Short(cause)}");
             }
             if (!pending.Waiting || permanent) // once per file while retried; a refusal at each attempt the user asked for
             {
@@ -2278,10 +2286,11 @@ public sealed partial class DriveEngine
 
     /// <summary>
     /// Retrying on a timer can't help: a name or request SharePoint refuses (400), or a new file in a folder the user may not add to
-    /// (403; a 401 that outlived a new token is a sign-in problem, and passes).
+    /// (403; a 401 that outlived a new token is a sign-in problem, and passes), or a file larger than SharePoint takes (413).
     /// </summary>
     static bool Refused(Exception e, bool isNew) =>
         e is RemoteException { Error: RemoteError.Rejected }
+        || e is RemoteException { Error: RemoteError.Other } large && large.Message.StartsWith("413", StringComparison.Ordinal)
         || isNew && e is RemoteException { Error: RemoteError.AccessDenied } denied && denied.Message.StartsWith("403", StringComparison.Ordinal);
 
     /// <summary>A failure that doesn't tell whether a write reached Microsoft 365: no answer (network, timeout) or a server error.</summary>
@@ -2798,6 +2807,12 @@ public sealed partial class DriveEngine
         }
     }
 
+    /// <summary>Someone has to make room first: an upload into a full library is tried again this much later (or when the user asks for it).</summary>
+    static readonly TimeSpan StorageFullRetry = TimeSpan.FromHours(1);
+
+    /// <summary>Set by <see cref="NetworkRestored"/>, in UTC ticks: every waiting upload is tried again at that time. 0: none.</summary>
+    long retryUploadsAt;
+
     /// <summary>Retries back off: RetryInterval, then twice as long each time, up to 15 minutes.</summary>
     TimeSpan RetryDelay(int failures) =>
         TimeSpan.FromTicks(Math.Min(TimeSpan.FromMinutes(15).Ticks, options.RetryInterval.Ticks << Math.Clamp(failures - 1, 0, 10)));
@@ -2819,7 +2834,7 @@ public sealed partial class DriveEngine
     /// </summary>
     static bool IsTransient(Exception e, bool readOnlyCounts = true) =>
         e is RemoteException remote
-            ? remote.Error is RemoteError.Throttled or RemoteError.Unavailable || readOnlyCounts && remote.Error == RemoteError.ReadOnly
+            ? remote.Error is RemoteError.Throttled or RemoteError.Unavailable or RemoteError.StorageFull || readOnlyCounts && remote.Error == RemoteError.ReadOnly
             : e is not FsException;
 
     static void TryDelete(string path)

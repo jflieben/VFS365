@@ -25,5 +25,12 @@ SystemEvents.PowerModeChanged += (_, e) =>
         AgentCommands.PowerChanged(resumed: e.Mode == PowerModes.Resume);
     }
 };
+SystemEvents.SessionSwitch += (_, e) =>
+{
+    if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.SessionUnlock)
+    {
+        AgentCommands.LockChanged(locked: e.Reason == SessionSwitchReason.SessionLock);
+    }
+};
 using var log = AgentLog.OpenGuarded(newSession: false); // a profile that isn't writable yet at logon never ends the agent
 return await AgentCommands.RunAsync(["mount", .. args.Where(a => !a.Equals(AgentSupervisor.ChildFlag, StringComparison.OrdinalIgnoreCase))], log, log, timestamps: true, tray: true);

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 1.0.1
+
+- Explorer no longer waits for a slow network (this could take 13 seconds per library). It shows what was cached. Does not apply to opening files.
+- After unlocking, the libraries you used last are read for changes right away, so files open without that wait.
+- Uploads while offline go within half a minute when reconnected (was 15 minutes).
+- An upload is tried again every hour (was 15 minutes). A file too large is no longer retried.
+- Fixed: unsaved changes were deleted at reboot when damaged (e.g. powercut). They are kept now, with a notification.
+- Fixed: a second session of the same user with the same profile (FSLogix) could upload or delete the unsaved changes of the first. VFS365 now waits until the first session has stopped.
+- Fixed: the VFS365 menu in Explorer could stop working until the next start.
+- Admins: event 405 when unsaved changes couldn't be read back. The monitoring dashboard no longer breaks on a row with an odd user name.
+
 ## 1.0.0
 
 - WinFsp 2025 replaced with WinFsp 2026. Fixes two vulnerabilities in WinFsp's driver (CVE-2026-3006, CVE-2026-7162) and several more, and deadlocks with renames and with cached writes under memory pressure.

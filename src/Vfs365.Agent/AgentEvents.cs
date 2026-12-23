@@ -26,6 +26,7 @@ public enum AgentEvent
     DeleteRefused = 402,
     NotSaved = 403,
     Recovered = 404,
+    Unrecovered = 405,
     SettingWarning = 500,
     SettingsChanged = 501,
     DriveLetterProblem = 502,

@@ -19,6 +19,7 @@ sealed class SlowDriveApi(FakeDriveApi inner) : IDriveApi
     /// <summary>By folder drive path.</summary>
     public Func<string, TimeSpan>? ListDelay { get; set; }
     public Func<string, TimeSpan>? DeleteDelay { get; set; }
+    public TimeSpan DeltaDelay { get; set; }
     public Func<string, TimeSpan>? MoveDelay { get; set; }
 
     /// <summary>Holds every download until it completes (null: none held).</summary>
@@ -45,7 +46,11 @@ sealed class SlowDriveApi(FakeDriveApi inner) : IDriveApi
 
     public Task<string> GetLatestDeltaLinkAsync(string driveId, CancellationToken ct) => inner.GetLatestDeltaLinkAsync(driveId, ct);
 
-    public Task<DeltaPage> GetDeltaAsync(string link, CancellationToken ct) => inner.GetDeltaAsync(link, ct);
+    public async Task<DeltaPage> GetDeltaAsync(string link, CancellationToken ct)
+    {
+        await Task.Delay(DeltaDelay, ct);
+        return await inner.GetDeltaAsync(link, ct);
+    }
 
     public async Task<DriveItemInfo?> GetItemAsync(string driveId, string path, CancellationToken ct)
     {

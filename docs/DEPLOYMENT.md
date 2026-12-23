@@ -307,6 +307,7 @@ The agent writes important events to the Application log under source `VFS365`, 
 | 402 | Warning | Microsoft 365 refused a delete; the file is back |
 | 403 | Error | Changed files were not saved to Microsoft 365 when the drive stopped; they stay on the PC (`Not saved:` in `agent.log`) |
 | 404 | Information | Unsaved changes from an earlier run are being uploaded |
+| 405 | Warning | Unsaved changes from an earlier run could not be read back; their content is kept in the `staging` folder of the user's `%LOCALAPPDATA%\VFS365` |
 | 500 | Warning | A setting can't be used as set: out of range or unreadable, a refused `MonitoringUrl`, a `FolderRedirection` or `DriveMappings` line |
 | 501 | Information | Settings changed since the start; they apply after Restart |
 | 502 | Warning | A drive letter problem: taken, not valid, or shown as disconnected |
@@ -328,6 +329,8 @@ Read them with `Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Provid
 - `vfs365.exe whoami` shows the signed-in account, tenant and OneDrive; `whoami --sign-in` shows Windows' sign-in window even when the Windows account would sign in silently, to test the prompt (Conditional Access, MFA).
 - `vfs365.exe inspect <path>` shows what Graph has at a path on the volume (`--versions` counts versions); `vfs365.exe watch <folder>` shows push notifications for its library.
 - `vfs365.exe machine-report install` sends an install row to the `devices` table, or says why it can't; `vfs365.exe settings` shows the monitoring account (never the SAS) and the API use settings.
+- Explorer or an app hung: look for `slow:` lines in `agent.log` at that time. They name the program that waited for the drive, the path and how long. Without one, the drive wasn't what it waited for.
+- A second session of the same user with the same profile (two hosts, FSLogix) doesn't get the drive while the first one has it: the log says `Waiting: VFS365 already runs for this user in another session`.
 - Unsaved changes wait in `%LOCALAPPDATA%\VFS365\staging` and upload at the next start. Changes that were still being written when the PC stopped upload as a `<name> (recovered <time>)` copy next to the file, never into it.
 - `AppData\Local\VFS365\cache` should be excluded from FSLogix (redirections.xml)
 - A file SharePoint refuses (HTTP 400, a name or request it doesn't accept) is not retried: it stays on the PC, is notified once and is listed in a `Not saved:` log line when the drive stops, until it is saved or renamed again. The app gets "The filename, directory name, or volume label syntax is incorrect".

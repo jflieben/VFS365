@@ -159,6 +159,13 @@ public sealed class M365ClientTests
         Assert.Single(server.Requests);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.InsufficientStorage, "{}", RemoteError.StorageFull)]
+    [InlineData(HttpStatusCode.Forbidden, "{\"error\":{\"code\":\"quotaLimitReached\"}}", RemoteError.StorageFull)]
+    [InlineData(HttpStatusCode.Forbidden, "{\"error\":{\"code\":\"accessDenied\"}}", RemoteError.AccessDenied)]
+    public void A_full_library_is_told_from_no_access(HttpStatusCode status, string body, RemoteError expected) =>
+        Assert.Equal(expected, new M365RequestException(status, new Uri("https://graph.microsoft.com/v1.0/x"), body).Error);
+
     /// <summary>Hands each request to a script that may wait, read the body or fail.</summary>
     sealed class Scripted(params Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>[] answers) : HttpMessageHandler
     {

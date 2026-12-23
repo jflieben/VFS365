@@ -47,7 +47,14 @@ public static class VerbPipe
             }
             await using (server)
             {
-                await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
+                }
+                catch (IOException)
+                {
+                    continue; // the client left before the connection was made: the next one gets a new pipe
+                }
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(RequestTimeout);
                 try

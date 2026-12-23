@@ -658,7 +658,7 @@ function buildModel(range, filters) {
   const passStat = r => tenantOk(r) && (!filters.version || r.Version === filters.version) && (!text || found(r._text));
   const passEvent = r => tenantOk(r) && (!filters.version || r.Version === filters.version) && (!text || r._text.includes(text));
 
-  const perDay = Object.fromEntries(allDays.map(d => [d, { graph: 0, sp: 0, ru: 0, rx: 0, tx: 0, throttled: 0, throttledSec: 0, budgetUser: 0, budgetBackground: 0, budgetUnsplit: 0, minutes: 0, counted: 0, users: new Set(), devices: new Set(), errors: {} }]));
+  const perDay = Object.fromEntries(allDays.map(d => [d, { graph: 0, sp: 0, ru: 0, rx: 0, tx: 0, throttled: 0, throttledSec: 0, budgetUser: 0, budgetBackground: 0, budgetUnsplit: 0, minutes: 0, counted: 0, users: new Set(), devices: new Set(), errors: Object.create(null) }]));
   // Devices and users; `last*` skip adding to a set what the previous row added (the same machine, user or device row after row)
   const devices = new Map(), users = new Map();
   const device = r => {
@@ -717,7 +717,7 @@ function buildModel(range, filters) {
   const previousErrors = allErrors.filter(r => r.at >= prevStart && r.at < prevEnd).length;
   const installs = data.devices.filter(passEvent).sort((a, b) => b.at - a.at);
   let crashes = 0;
-  const sourceTotals = {}, groups = new Map();
+  const sourceTotals = Object.create(null), groups = new Map();
   for (const r of errors) {
     const p = perDay[r._day], source = r.Source || "other";
     if (p) p.errors[source] = (p.errors[source] || 0) + 1;
@@ -778,10 +778,16 @@ function buildModel(range, filters) {
 }
 
 /* ---------- Insights: what needs attention ---------- */
+/* The most frequent key and its count. A Map: rows are written by anyone with the add-only SAS, and "__proto__" is no key of an object */
+function mostFrequent(rows, keyOf) {
+  const counts = new Map();
+  for (const r of rows) counts.set(keyOf(r), (counts.get(keyOf(r)) || 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1])[0];
+}
 /* " Mostly <user> (n)." when one user accounts for at least half of several reports */
 function mostly(rows) {
   if (rows.length < 3) return "";
-  const [who, count] = Object.entries(rows.reduce((t, r) => (t[userOf(r)] = (t[userOf(r)] || 0) + 1, t), {})).sort((a, b) => b[1] - a[1])[0];
+  const [who, count] = mostFrequent(rows, userOf);
   return count * 2 >= rows.length ? ` Mostly ${who} (${count}).` : "";
 }
 /* Plain words for messages that need explaining */
@@ -810,7 +816,7 @@ function insights(m, c) {
   const dayAgo = Date.now() - 86400000;
   const recent = m.errors.filter(r => r.at.getTime() >= dayAgo);
   if (recent.length) {
-    const top = Object.entries(recent.reduce((t, r) => (t[r.Source || "other"] = (t[r.Source || "other"] || 0) + 1, t), {})).sort((a, b) => b[1] - a[1])[0];
+    const top = mostFrequent(recent, r => r.Source || "other");
     out.push({ level: "warning", label: "Last 24 hours", text: `${recent.length} error(s) on ${new Set(recent.map(r => r._dev)).size} device(s); most: ${top[0]} (${top[1]}).`, action: () => showTab("errors") });
   }
   for (const [source, label] of [["sign-in", "Sign-in problems"], ["start", "Drive didn't start"], ["drive letter", "Drive letter"], ["upload", "Uploads waiting"], ["delete", "Deletes refused"], ["conflict copy", "Conflict copies"]]) {

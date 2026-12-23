@@ -114,6 +114,12 @@ public sealed record DriveEngineOptions
     /// </summary>
     public TimeSpan LookupDeadline { get; init; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// The same for a glance (<see cref="DriveEngine.GetEntryAsync"/>): Explorer asks for names, sizes and dates in its window's own
+    /// thread, which shows as not responding meanwhile.
+    /// </summary>
+    public TimeSpan GlanceDeadline { get; init; } = TimeSpan.FromSeconds(3);
+
     public Func<DateTimeOffset> Clock { get; init; } = () => DateTimeOffset.UtcNow;
 
     /// <summary>Randomness (0 to 1) for jitter: back-offs, catch-up reads after push reconnects and network returns.</summary>
@@ -132,6 +138,12 @@ public sealed record DriveEngineOptions
 }
 
 public enum ChangeKind { Added, Removed, Modified }
+
+/// <summary>
+/// Whether only an item's name, size and dates are asked for, not its content (<see cref="DriveEngine.GetEntryAsync"/>). Folder: only
+/// when it is a folder. Opening a file to read it and a folder to list it can look the same on the volume.
+/// </summary>
+public enum Glance { No, Folder, Yes }
 
 public sealed record EngineChange(string Path, ChangeKind Kind, bool IsDirectory);
 
@@ -430,7 +442,13 @@ public sealed partial class DriveEngine(DriveNamespace ns, IDriveApi api, Conten
 
     internal static string Key(string driveId, string drivePath) => $"{driveId}|{drivePath}";
 
-    public async Task<FsEntry?> GetEntryAsync(string path, CancellationToken ct)
+    /// <summary>The item at a volume path, or null.</summary>
+    /// <param name="glance">
+    /// Of a glance, an item the cached listing of its folder has is answered from it at once, as a listing of the folder is, also after
+    /// a long idle time; what changed meanwhile is read in the background and reported. Opening content waits for the changes first,
+    /// so it gets the current version.
+    /// </param>
+    public async Task<FsEntry?> GetEntryAsync(string path, CancellationToken ct, Glance glance = Glance.No)
     {
         var resolved = ns.Resolve(path);
         if (resolved is null)
@@ -446,10 +464,11 @@ public sealed partial class DriveEngine(DriveNamespace ns, IDriveApi api, Conten
         // Names at a library's top are probed for thumbnails and desktop.ini
         Touch(driveId, engage: resolved.Drive.RelativeOf(resolved.DrivePath)?.Contains('/') ?? false);
         var key = Key(driveId, resolved.DrivePath);
+        var glances = glance == Glance.Yes || glance == Glance.Folder && LastKnownAsFolder(driveId, resolved.DrivePath);
         if (resolved.Drive.IsFile)
         {
             // A file shared with the user, shown under its name in the Shared with me folder
-            return await LookupAsync(driveId, resolved.DrivePath, ct) is { IsFolder: false } file
+            return await LookupAsync(driveId, resolved.DrivePath, ct, glance: glances) is { IsFolder: false } file
                 ? ItemEntry(resolved.Path, resolved.Drive, driveId, resolved.DrivePath, file with { Name = NameOf(resolved.Path.Replace('\\', '/')) })
                 : null;
         }
@@ -470,9 +489,16 @@ public sealed partial class DriveEngine(DriveNamespace ns, IDriveApi api, Conten
             }
             break;
         }
-        var item = await LookupAsync(driveId, resolved.DrivePath, ct);
+        var item = await LookupAsync(driveId, resolved.DrivePath, ct, glance: glances);
         return item is null ? null : ItemEntry(resolved.Path, resolved.Drive, driveId, resolved.DrivePath, item);
     }
+
+    /// <summary>The item at a drive path is a folder in its folder's cached listing, however old, or else in its last lookup.</summary>
+    bool LastKnownAsFolder(string driveId, string drivePath) =>
+        drivePath.Length == 0
+        || (listings.TryGetValue(Key(driveId, ParentOf(drivePath)), out var parent) && parent.IsLoaded && parent.Items.TryGetValue(NameOf(drivePath), out var listed)
+            ? listed.IsFolder
+            : lookups.TryGetValue(Key(driveId, drivePath), out var known) && known.Item is { IsFolder: true });
 
     /// <summary>
     /// Every volume path that shows a drive path ('/'-separated, "" for the drive's root): a drive can show in several places (a library
@@ -640,9 +666,10 @@ public sealed partial class DriveEngine(DriveNamespace ns, IDriveApi api, Conten
     /// The item at a path: from its folder's listing when that is current, else from a lookup (cached briefly). When Microsoft 365
     /// doesn't answer, the last known answer serves (cached files keep opening): at once for UnreachableFor after a failure, with one
     /// lookup retried in the background meanwhile. <paramref name="refreshParent"/> false: an internal lookup (a folder's ID) that
-    /// neither reads the folder's stale listing again nor counts towards listing it.
+    /// neither reads the folder's stale listing again nor counts towards listing it. <paramref name="glance"/>: see
+    /// <see cref="GetEntryAsync"/>; a name the listing doesn't have is still asked for, within GlanceDeadline.
     /// </summary>
-    async Task<DriveItemInfo?> LookupAsync(string driveId, string drivePath, CancellationToken ct, bool refreshParent = true)
+    async Task<DriveItemInfo?> LookupAsync(string driveId, string drivePath, CancellationToken ct, bool refreshParent = true, bool glance = false)
     {
         var name = NameOf(drivePath);
         Listing? stale = null, loading = null;
@@ -654,7 +681,16 @@ public sealed partial class DriveEngine(DriveNamespace ns, IDriveApi api, Conten
             {
                 // Kept by a feed not read lately (idle, asleep, just started): what changed meanwhile comes first, briefly. After a long
                 // time away a catch-up still running doesn't count: the listing answers only as a last resort.
-                await CatchUpAsync(driveId);
+                if (glance && parent.Items.TryGetValue(name, out var shown))
+                {
+                    parent.LastUsed = Now;
+                    _ = PollAsync(driveId);
+                    return shown;
+                }
+                if (!glance || !Silent)
+                {
+                    await CatchUpAsync(driveId);
+                }
                 currency = CurrencyOf(driveId, folder, out parent, caughtUp: CaughtUp(driveId));
             }
             if (currency == Currency.Current)
@@ -667,6 +703,11 @@ public sealed partial class DriveEngine(DriveNamespace ns, IDriveApi api, Conten
             if (currency == Currency.No && refreshParent && stale is not null && Now >= stale.RetryRefreshAt && stale.TryStartRefresh())
             {
                 _ = RefreshAsync(driveId, folder, Key(driveId, folder), stale); // read again once, rather than a lookup per file meanwhile
+            }
+            if (glance && stale is not null && stale.Items.TryGetValue(name, out var last))
+            {
+                stale.LastUsed = Now;
+                return last;
             }
         }
 
@@ -696,22 +737,36 @@ public sealed partial class DriveEngine(DriveNamespace ns, IDriveApi api, Conten
             }
             return fallback;
         }
+        if (glance && hasFallback && Silent)
+        {
+            if (silence.TryStartProbe())
+            {
+                _ = ProbeAsync(driveId, drivePath, key, silence);
+            }
+            return fallback;
+        }
         if (drivePath.Length > 0 && refreshParent)
         {
             NoteLookup(driveId, ParentOf(drivePath));
         }
         var started = Now;
         var call = api.GetItemAsync(driveId, drivePath, ct);
+        // Without a last known answer only a glance is given up; whoever opens content waits for the client's own timeouts
+        TimeSpan? patience = glance ? hasFallback || Silent ? options.GlanceDeadline : options.LookupDeadline : hasFallback ? options.LookupDeadline : null;
         DriveItemInfo? item;
         try
         {
-            item = hasFallback ? await call.WaitAsync(options.LookupDeadline, ct) : await call;
+            item = patience is { } limit ? await call.WaitAsync(limit, ct) : await call;
         }
         catch (TimeoutException) when (!call.IsCompleted)
         {
             // Slow to answer (a black-holed network, a long Retry-After): the last known answer serves, the lookup goes on
             Unreachable(driveId);
             _ = RememberLateAsync(driveId, key, call, started);
+            if (!hasFallback)
+            {
+                throw;
+            }
             return fallback;
         }
         catch (Exception e) when (!ct.IsCancellationRequested && IsTransient(e, readOnlyCounts: false))
@@ -808,6 +863,15 @@ public sealed partial class DriveEngine(DriveNamespace ns, IDriveApi api, Conten
 
     /// <summary>When a call last got no answer, in UTC ticks; 0 once one was answered since.</summary>
     long unansweredAt;
+
+    /// <summary>
+    /// A call for any drive got no answer within UnreachableFor and nothing was answered since. All drives are behind the same service,
+    /// so a glance doesn't wait for each of them to find that out again.
+    /// </summary>
+    bool Silent => Volatile.Read(ref unansweredAt) is not 0 and var at && Now.UtcTicks - at < UnreachableFor.Ticks;
+
+    /// <summary>One lookup at a time in the background while glances are answered from what is known because of <see cref="Silent"/>.</summary>
+    readonly Reach silence = new();
 
     /// <summary>How long after a call without an answer <see cref="CannotReach"/> stays true with no change feed failing.</summary>
     public static readonly TimeSpan NoAnswerShown = TimeSpan.FromMinutes(2);

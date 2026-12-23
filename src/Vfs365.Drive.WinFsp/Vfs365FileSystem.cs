@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -93,6 +94,7 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
     FileSystemHost? host;
 
     readonly PendingAnswers pending = new(Status, log);
+    readonly SlowAnswers slow = new(log);
 
     /// <summary>True when WinFsp's namespace lock was replaced at the mount.</summary>
     public bool GuardReplaced { get; private set; }
@@ -166,7 +168,7 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
             fileAttributes = 0;
             return STATUS_ACCESS_DENIED;
         }
-        var entry = Run(engine.GetEntryAsync(fileName, default));
+        var entry = Run(engine.GetEntryAsync(fileName, default, Requester.Glances()), "looking up", fileName);
         if (entry is null)
         {
             trace?.Invoke($"security {fileName}: not found");
@@ -207,7 +209,7 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
         try
         {
             var sharing = !isDirectory && Requester.ShareAccess() is { } share ? new Sharing(grantedAccess, share) : null;
-            handle = new Handle(Run(engine.CreateAsync(fileName, isDirectory, default, sharing))) { Wrote = !isDirectory, Created = sharing, Opener = opener };
+            handle = new Handle(Run(engine.CreateAsync(fileName, isDirectory, default, sharing), "creating", fileName)) { Wrote = !isDirectory, Created = sharing, Opener = opener };
             if (handle.Entry.StagingPath is { } staging)
             {
                 try
@@ -223,7 +225,7 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
             }
         }
         catch (FsException e) when (e.Error == FsError.NameCollision && (createOptions >> 24) is FileOpenIf or FileOverwriteIf or FileSupersede
-            && Run(engine.GetEntryAsync(fileName, default)) is { Blocked: false } existing && existing.IsDirectory == isDirectory)
+            && Run(engine.GetEntryAsync(fileName, default), "looking up", fileName) is { Blocked: false } existing && existing.IsDirectory == isDirectory)
         {
             // Created by another open-or-create since WinFsp found it missing (no namespace lock serializes them): opened, and WinFsp's
             // share check decides. An overwrite can't truncate here, before that check: one of an empty file changes nothing, one of
@@ -254,11 +256,12 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
             fileInfo = default;
             return STATUS_ACCESS_DENIED;
         }
-        var entry = Run(engine.GetEntryAsync(fileName, default));
+        var glance = Requester.Glances();
+        var entry = Run(engine.GetEntryAsync(fileName, default, glance), "opening", fileName);
         if (entry is { StagingPath: { } staging } && !File.Exists(staging))
         {
             // Staged content deleted or replaced while it was looked up (no namespace lock orders deletes and opens): what is there now
-            entry = Run(engine.GetEntryAsync(fileName, default));
+            entry = Run(engine.GetEntryAsync(fileName, default), "opening", fileName);
         }
         if (entry is null || entry.Blocked)
         {
@@ -275,8 +278,9 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
             return STATUS_SHARING_VIOLATION;
         }
         var opener = Requester.ProcessId();
-        trace?.Invoke($"open {fileName} pid={opener}");
-        var handle = new Handle(entry) { Opener = opener, Version = engine.Opened(entry, opener) };
+        trace?.Invoke($"open {fileName} pid={opener}{(glance == Glance.No ? "" : $" glance={glance}")}");
+        // A glance reads no content and may be answered from an older listing: a save of the same app isn't held to that version
+        var handle = new Handle(entry) { Opener = opener, Version = glance == Glance.Yes ? null : engine.Opened(entry, opener) };
         fileDesc = handle;
         fileInfo = Info(handle);
         return STATUS_SUCCESS;
@@ -306,11 +310,11 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
         {
             if ((flags & CleanupDelete) != 0)
             {
-                Run(engine.DeleteAsync(path, default, handle.Opener));
+                Run(engine.DeleteAsync(path, default, handle.Opener), "deleting", path, handle.Opener, SlowAnswers.Transfer);
             }
             else if (handle.Wrote)
             {
-                Run(engine.CommitAsync(handle.Entry, default)); // only the content this handle wrote
+                Run(engine.CommitAsync(handle.Entry, default), "saving", path, handle.Opener, SlowAnswers.Transfer); // only the content this handle wrote
             }
         }
         catch (FsException e) when (e.Error == FsError.Invalid)
@@ -365,18 +369,18 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
         }
         trace?.Invoke($"read {handle.Entry.Path}: pending");
         var hint = host!.GetOperationRequestHint();
-        _ = AnswerReadAsync(reading, bytes, buffer, hint, handle.Entry.Path);
+        _ = AnswerReadAsync(reading, bytes, buffer, hint, handle.Entry.Path, handle.Opener);
         bytesTransferred = 0;
         return STATUS_PENDING;
     }
 
-    async Task AnswerReadAsync(ValueTask<(int Status, uint Bytes)> reading, byte[] bytes, IntPtr buffer, ulong hint, string path)
+    async Task AnswerReadAsync(ValueTask<(int Status, uint Bytes)> reading, byte[] bytes, IntPtr buffer, ulong hint, string path, uint opener)
     {
         await pending.AnswerAsync($"read {path}", reading, read =>
         {
             Marshal.Copy(bytes, 0, buffer, (int)read.Bytes);
             return read;
-        }, (status, read) => host!.SendReadResponse(hint, status, read));
+        }, (status, read) => host!.SendReadResponse(hint, status, read), took => slow.Note("reading", path, opener, took, SlowAnswers.Transfer));
         ArrayPool<byte>.Shared.Return(bytes);
     }
 
@@ -603,7 +607,8 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
 
     public override int CanDelete(object fileNode, object fileDesc, string fileName)
     {
-        Run(engine.CanDeleteAsync(((Handle)fileDesc).Entry, default));
+        var handle = (Handle)fileDesc;
+        Run(engine.CanDeleteAsync(handle.Entry, default), "checking before a delete", handle.Entry.Path, handle.Opener);
         return STATUS_SUCCESS;
     }
 
@@ -613,14 +618,14 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
         trace?.Invoke($"rename {fileName} to {newFileName} replace={replaceIfExists}");
         try
         {
-            Run(engine.RenameAsync(fileName, newFileName, replaceIfExists, default, handle.Opener));
+            Run(engine.RenameAsync(fileName, newFileName, replaceIfExists, default, handle.Opener), "renaming", fileName, handle.Opener, SlowAnswers.Transfer);
         }
         catch (Exception e) when (e is not FsException)
         {
             log?.Invoke($"error: renaming {fileName} to {newFileName}: {e.GetType().Name}: {e.Message}");
             return Status(e);
         }
-        handle.Entry = Run(engine.GetEntryAsync(newFileName, default)) ?? handle.Entry;
+        handle.Entry = Run(engine.GetEntryAsync(newFileName, default), "looking up", newFileName, handle.Opener) ?? handle.Entry;
         return STATUS_SUCCESS;
     }
 
@@ -650,19 +655,19 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
         }
         trace?.Invoke($"readdir {handle.Entry.Path} marker={marker ?? "-"}: pending");
         var hint = host!.GetOperationRequestHint();
-        _ = AnswerReadDirectoryAsync(reader, marker, buffer, length, hint, handle.Entry.Path);
+        _ = AnswerReadDirectoryAsync(reader, marker, buffer, length, hint, handle.Entry.Path, handle.Opener);
         return STATUS_PENDING;
     }
 
     /// <summary>Fills a buffer of its own while it waits; WinFsp's is written only right before the answer (see <see cref="Read"/>).</summary>
-    Task AnswerReadDirectoryAsync(DirectoryReader reader, string? marker, IntPtr buffer, uint length, ulong hint, string path)
+    Task AnswerReadDirectoryAsync(DirectoryReader reader, string? marker, IntPtr buffer, uint length, ulong hint, string path, uint opener)
     {
         byte[] own = [];
         return pending.AnswerAsync($"listing {path}", ListAsync(), listed =>
         {
             Marshal.Copy(own, 0, buffer, (int)listed.Bytes);
             return listed;
-        }, (status, transferred) => host!.SendReadDirectoryResponse(hint, status, transferred));
+        }, (status, transferred) => host!.SendReadDirectoryResponse(hint, status, transferred), took => slow.Note("listing", path, opener, took, SlowAnswers.Looking));
 
         async ValueTask<(int Status, uint Bytes)> ListAsync()
         {
@@ -690,7 +695,8 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
     /// <summary>One name in a directory, for a search on that exact name (FindFirstFile on a path without wildcards): a lookup.</summary>
     public override int GetDirInfoByName(object fileNode, object fileDesc, string fileName, out string? normalizedName, out FileInfo fileInfo)
     {
-        var directory = ((Handle)fileDesc).Entry;
+        var handle = (Handle)fileDesc;
+        var directory = handle.Entry;
         normalizedName = null;
         fileInfo = default;
         if (fileName is "." or "..")
@@ -704,7 +710,8 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
             fileInfo = fileName == "." ? Info(directory, directory.Size) : new FileInfo { FileAttributes = AttributeDirectory };
             return STATUS_SUCCESS;
         }
-        var entry = Run(engine.GetEntryAsync(directory.Path == "\\" ? $"\\{fileName}" : $"{directory.Path}\\{fileName}", default));
+        var path = directory.Path == "\\" ? $"\\{fileName}" : $"{directory.Path}\\{fileName}";
+        var entry = Run(engine.GetEntryAsync(path, default, Glance.Yes), "looking up", path, handle.Opener);
         trace?.Invoke($"dirinfo {directory.Path} {fileName}: {(entry is null ? "not found" : "found")}");
         if (entry is null)
         {
@@ -887,6 +894,7 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
             RemoteException { Error: RemoteError.Conflict } taken when taken.Message.StartsWith("409", StringComparison.Ordinal) => STATUS_OBJECT_NAME_COLLISION,
             RemoteException { Error: RemoteError.Locked or RemoteError.Conflict } => STATUS_SHARING_VIOLATION,
             RemoteException { Error: RemoteError.ReadOnly } => STATUS_MEDIA_WRITE_PROTECTED,
+            RemoteException { Error: RemoteError.StorageFull } => STATUS_DISK_FULL,
             RemoteException { Error: RemoteError.Rejected } => STATUS_OBJECT_NAME_INVALID, // a name or request SharePoint refuses
             RemoteException { Error: RemoteError.Throttled or RemoteError.Unavailable } => STATUS_UNEXPECTED_NETWORK_ERROR,
             ContentChangedException => STATUS_FILE_INVALID, // "externally altered so that the opened file is no longer valid"
@@ -1000,7 +1008,7 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
         }
     }
 
-    void Stage(Handle handle, bool truncate) => Run(StageAsync(handle, truncate));
+    void Stage(Handle handle, bool truncate) => Run(StageAsync(handle, truncate), "preparing a change of", handle.Entry.Path, handle.Opener, SlowAnswers.Transfer);
 
     /// <summary>
     /// Stages the handle's file and opens the staging file. Staged content deleted, replaced or uploaded through another handle before
@@ -1039,9 +1047,33 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
     static SafeFileHandle OpenStaging(string path) =>
         File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
 
-    static T Run<T>(Task<T> task) => task.GetAwaiter().GetResult();
+    /// <summary>
+    /// Waits for the engine in a callback, on WinFsp's thread. A wait of <paramref name="from"/> or longer is logged with the program
+    /// that waited: <paramref name="process"/>, else the one whose create is being served.
+    /// </summary>
+    T Run<T>(Task<T> task, string what, string path, uint process = 0, TimeSpan? from = null)
+    {
+        Run((Task)task, what, path, process, from);
+        return task.Result;
+    }
 
-    static void Run(Task task) => task.GetAwaiter().GetResult();
+    void Run(Task task, string what, string path, uint process = 0, TimeSpan? from = null)
+    {
+        if (task.IsCompleted)
+        {
+            task.GetAwaiter().GetResult();
+            return;
+        }
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            task.GetAwaiter().GetResult();
+        }
+        finally
+        {
+            slow.Note(what, path, process == 0 ? Requester.ProcessId() : process, Stopwatch.GetElapsedTime(started), from ?? SlowAnswers.Looking);
+        }
+    }
 
     static uint Attributes(FsEntry entry) =>
         entry.IsDirectory ? AttributeDirectory : entry.ReadOnly ? AttributeReadOnly : AttributeNormal;
@@ -1146,8 +1178,9 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
     static unsafe class Requester
     {
         const uint CreateKind = 1; // FspFsctlTransactCreateKind
-        const int KindOffset = 4, AccessTokenOffset = 40, ShareAccessOffset = 56, TokenUser = 1;
-        const uint FileReadAttributes = 0x80;
+        const int KindOffset = 4, CreateOptionsOffset = 16, AccessTokenOffset = 40, DesiredAccessOffset = 48, ShareAccessOffset = 56, TokenUser = 1;
+        const uint FileReadAttributes = 0x80, FileReadEa = 0x8, FileListDirectory = 0x1, FileTraverse = 0x20, ReadControl = 0x20000, Synchronize = 0x100000;
+        const uint FileOpen = 1;
 
         /// <summary>
         /// The requester's user (null: unreadable) and whether its token gets any access under the volume's descriptor (null: the check
@@ -1175,6 +1208,26 @@ sealed class Vfs365FileSystem(DriveEngine engine, string label, Action<string>? 
                 return null;
             }
             return *(uint*)(*context + ShareAccessOffset);
+        }
+
+        /// <summary>
+        /// Whether the create request being served only looks: an existing item opened for its attributes, or a folder opened to list it.
+        /// Explorer does this in its window's own thread, so it isn't kept waiting for Microsoft 365 when an answer is known
+        /// (<see cref="DriveEngine.GetEntryAsync"/>). Folder: the right to list a folder is the one to read a file, and not every program
+        /// says it opens a folder. Any access to change or delete is no glance.
+        /// </summary>
+        public static Glance Glances()
+        {
+            var context = (byte**)OperationContext();
+            if (context is null || *context is null || *(uint*)(*context + KindOffset) != CreateKind)
+            {
+                return Glance.No;
+            }
+            var options = *(uint*)(*context + CreateOptionsOffset);
+            var beyond = *(uint*)(*context + DesiredAccessOffset) & ~(FileReadAttributes | FileReadEa | ReadControl | Synchronize);
+            return options >> 24 != FileOpen || (beyond & ~(FileListDirectory | FileTraverse)) != 0 ? Glance.No
+                : beyond == 0 || (options & FILE_DIRECTORY_FILE) != 0 ? Glance.Yes
+                : Glance.Folder;
         }
 
         /// <summary>The requesting process of the create request being served (high half of Req.Create.AccessToken); 0 outside one.</summary>

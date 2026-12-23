@@ -16,6 +16,10 @@ public sealed class M365RequestException(HttpStatusCode status, Uri uri, string 
     static RemoteError ToError(HttpStatusCode status, string detail) => (int)status switch
     {
         _ when detail.Contains("\"serviceReadOnly\"", StringComparison.OrdinalIgnoreCase) => RemoteError.ReadOnly,
+        // The library or the tenant is out of storage: 507, or a 403 that says so. Nothing was saved
+        507 => RemoteError.StorageFull,
+        _ when detail.Contains("quotaLimitReached", StringComparison.OrdinalIgnoreCase) || detail.Contains("insufficientStorage", StringComparison.OrdinalIgnoreCase) =>
+            RemoteError.StorageFull,
         400 => RemoteError.Rejected,
         404 => RemoteError.NotFound,
         410 => RemoteError.Gone,
